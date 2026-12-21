@@ -1,6 +1,6 @@
 # fema-mcp-server - Directory Structure
 
-Generated on: 2026-11-21 18:19:16
+Generated on: 2026-12-21 01:30:06
 
 ```text
 fema-mcp-server/
@@ -171,7 +171,8 @@ fema-mcp-server/
 │   ├── services/
 │   │   ├── canvas/
 │   │   │   ├── canvas-accessor.ts
-│   │   │   └── stage-assistance.ts
+│   │   │   ├── stage-assistance.ts
+│   │   │   └── stage-dataset.ts
 │   │   └── openfema/
 │   │       ├── name-matcher.ts
 │   │       ├── name-vocabulary.ts
@@ -216,6 +217,7 @@ fema-mcp-server/
 │       ├── literal-markdown.test.ts
 │       ├── literal-rendering.test.ts
 │       ├── markdown-table.test.ts
+│       ├── openfema-timeouts.test.ts
 │       └── response-budget.test.ts
 ├── .dockerignore
 ├── .env.example
@@ -240,6 +242,7 @@ fema-mcp-server/
 ├── server.json
 ├── tsconfig.build.json
 ├── tsconfig.json
+├── tsconfig.scripts.json
 └── vitest.config.ts
 ```
 

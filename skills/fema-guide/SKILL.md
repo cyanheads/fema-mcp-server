@@ -4,7 +4,7 @@ description: Gates, identifier sources, and OData syntax for the fema_* tools ov
 license: Apache-2.0
 metadata:
   author: cyanheads
-  version: "1.2"
+  version: "1.3"
 ---
 
 ## Scope
@@ -27,10 +27,11 @@ One storm usually means several declarations: one per state, often an EM before 
 
 | Dataset | County stored as |
 |:--|:--|
-| Declarations (`designatedArea`), housing | `Harris (County)`, `Acadia (Parish)` |
+| Declarations (`designatedArea`), housing | `Harris County`. Historical records can have parenthesized suffixes. |
 | PA funded projects | `Harris County`; state-agency applicants as `Statewide` |
 | `PublicAssistanceFundedProjectsSummaries` | `Aransas County`, with `state` as the full name (`Texas`) |
 | NFIP claims | 5-digit FIPS `countyCode` (`48201`), no name |
+| NFIP policies | First five digits of `censusGeoid` where present |
 
 ## Gates
 
@@ -42,7 +43,7 @@ One storm usually means several declarations: one per state, often an EM before 
 - **Size an NFIP query before you aggregate it.** Compare `total_count` with the canvas row cap named in `fema_search_nfip`'s description; Harris County's Harvey claims alone come to about 49,000. When a match runs past the cap, split it by year range, stage each range onto the same canvas, and combine the tables in SQL with `UNION ALL`. Only a call at offset 0 stages.
 - **Group flood zones deliberately.** `rated_flood_zone` mixes current codes (`AE`, `VE`, `X`) with legacy ones (`A01`–`A30`, `V`-numbered, `B`, `C`) and nulls. By FEMA's definitions, every A and V code is the Special Flood Hazard Area (the 100-year floodplain), `B` is moderate hazard, and `C` is minimal hazard. `X` alone doesn't tell you whether a zone is moderate or minimal.
 - **A null claim amount means unrecorded, not $0.** SUM skips nulls, so use `COUNT(amount_paid_building)` to count the claims behind a building-payment sum, not `COUNT(*)`.
-- **Run heavy calls one at a time.** OpenFEMA rate-limits large-dataset queries with HTTP 429 and a `retryAfter` (60 s); wait it out before retrying. NFIP reads sometimes time out upstream, and the same call can succeed when retried. Don't read a timeout as an empty match.
+- **Run heavy calls one at a time.** Respect `retryAfter` on HTTP 429. On `retry_deadline_exceeded`, retry shortly or narrow the filter. A timeout leaves the answer unknown.
 
 ## OData for `fema_query_dataset`
 
@@ -53,7 +54,8 @@ One storm usually means several declarations: one per state, often an EM before 
 | Date | `declarationDate ge '2017-01-01'`, or a full `'2017-01-01T00:00:00.000Z'` |
 | Value list | `disasterNumber in (4332,1379)`, `openFemaDataSet in ('NfipClaims','NfipPolicies')` |
 | Substring | `substringof('Harris', designatedArea)`: needle first, field second |
-| NFIP county | `countyCode eq '48201'`: a quoted 5-digit string |
+| NFIP claims by county | `countyCode eq '48201'` with a quoted five-digit FIPS code |
+| NFIP policies by county | `startswith(censusGeoid,'37021')` excludes records missing a GEOID |
 
 `eq` and `substringof` are case-sensitive, and OpenFEMA has no function that folds case. A wrong-case value returns zero rows rather than an error: `state eq 'tx'` and `substringof('harris', designatedArea)` both match nothing. Take the spelling from a row you've already read.
 
@@ -67,4 +69,6 @@ Field names differ between datasets: `stateAbbreviation` on PA project details, 
 
 **A dataset the curated tools don't cover.** List candidates from `DataSets` with `substringof` on `name`, read the dataset's fields from `DataSetFields`, read one row, then filter.
 
-At offset 0, PA and housing can stage a match larger than the returned page. NFIP stages when the match exceeds its character budget. Pass the returned `canvas_id` to `fema_dataframe_describe` for table and column names, then to `fema_dataframe_query` for SQL. Reuse it on later staging calls to keep related tables together. If it expires, repeat the source calls to rebuild the canvas.
+**Policies in force by flood zone.** For `NfipPolicies`, try `propertyState eq 'NC' and startswith(censusGeoid,'37021') and policyEffectiveDate le '2026-01-01T00:00:00.000Z' and policyTerminationDate gt '2026-01-01T00:00:00.000Z'`. Select `ratedFloodZone,policyCount` and group by zone. Check `policyCount` before equating rows with policies. If the county query times out, add `and reportedZipCode eq '28801'` to try a single ZIP. That total covers only the selected ZIP within the county. Check `canvas_tables` for truncation before reporting a total. If staging fails, continue at `next_offset`.
+
+At offset 0, PA, housing and `fema_query_dataset` can stage a match larger than the returned page. NFIP claims stage when the match exceeds the character budget. Pass the returned `canvas_id` to `fema_dataframe_describe` for table and column names, then to `fema_dataframe_query` with the statement in `sql`. Reuse the ID on later staging calls to keep related tables together. If it expires, repeat the source calls to rebuild the canvas.

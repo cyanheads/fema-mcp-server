@@ -13,7 +13,7 @@
 
 <div align="center">
 
-[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/fema-mcp-server/releases/latest/download/fema-mcp-server.mcpb) [![Install in Cursor](https://cursor.com/deeplink/mcp-install-dark.svg)](https://cursor.com/en/install-mcp?name=fema-mcp-server&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsIkBjeWFuaGVhZHMvZmVtYS1tY3Atc2VydmVyIl19) [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_Server-0098FF?style=for-the-badge&logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22fema-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Ffema-mcp-server%22%5D%7D)
+[![Install in Claude Desktop](https://img.shields.io/badge/Install_in-Claude_Desktop-D97757?style=for-the-badge&logo=anthropic&logoColor=white)](https://github.com/cyanheads/fema-mcp-server/releases/latest/download/fema-mcp-server.mcpb) [![Install in Codex](https://img.shields.io/badge/Install_in-Codex-000000?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyByb2xlPSJpbWciIHZpZXdCb3g9IjAgMCAyNCAyNCIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj48dGl0bGU%2BT3BlbkFJPC90aXRsZT48cGF0aCBmaWxsPSJ3aGl0ZSIgZD0iTTIyLjI4MTkgOS44MjExYTUuOTg0NyA1Ljk4NDcgMCAwIDAtLjUxNTctNC45MTA4IDYuMDQ2MiA2LjA0NjIgMCAwIDAtNi41MDk4LTIuOUE2LjA2NTEgNi4wNjUxIDAgMCAwIDQuOTgwNyA0LjE4MThhNS45ODQ3IDUuOTg0NyAwIDAgMC0zLjk5NzcgMi45IDYuMDQ2MiA2LjA0NjIgMCAwIDAgLjc0MjcgNy4wOTY2IDUuOTggNS45OCAwIDAgMCAuNTExIDQuOTEwNyA2LjA1MSA2LjA1MSAwIDAgMCA2LjUxNDYgMi45MDAxQTUuOTg0NyA1Ljk4NDcgMCAwIDAgMTMuMjU5OSAyNGE2LjA1NTcgNi4wNTU3IDAgMCAwIDUuNzcxOC00LjIwNTggNS45ODk0IDUuOTg5NCAwIDAgMCAzLjk5NzctMi45MDAxIDYuMDU1NyA2LjA1NTcgMCAwIDAtLjc0NzUtNy4wNzI5em0tOS4wMjIgMTIuNjA4MWE0LjQ3NTUgNC40NzU1IDAgMCAxLTIuODc2NC0xLjA0MDhsLjE0MTktLjA4MDQgNC43NzgzLTIuNzU4MmEuNzk0OC43OTQ4IDAgMCAwIC4zOTI3LS42ODEzdi02LjczNjlsMi4wMiAxLjE2ODZhLjA3MS4wNzEgMCAwIDEgLjAzOC4wNTJ2NS41ODI2YTQuNTA0IDQuNTA0IDAgMCAxLTQuNDk0NSA0LjQ5NDR6bS05LjY2MDctNC4xMjU0YTQuNDcwOCA0LjQ3MDggMCAwIDEtLjUzNDYtMy4wMTM3bC4xNDIuMDg1MiA0Ljc4MyAyLjc1ODJhLjc3MTIuNzcxMiAwIDAgMCAuNzgwNiAwbDUuODQyOC0zLjM2ODV2Mi4zMzI0YS4wODA0LjA4MDQgMCAwIDEtLjAzMzIuMDYxNUw5Ljc0IDE5Ljk1MDJhNC40OTkyIDQuNDk5MiAwIDAgMS02LjE0MDgtMS42NDY0ek0yLjM0MDggNy44OTU2YTQuNDg1IDQuNDg1IDAgMCAxIDIuMzY1NS0xLjk3MjhWMTEuNmEuNzY2NC43NjY0IDAgMCAwIC4zODc5LjY3NjVsNS44MTQ0IDMuMzU0My0yLjAyMDEgMS4xNjg1YS4wNzU3LjA3NTcgMCAwIDEtLjA3MSAwbC00LjgzMDMtMi43ODY1QTQuNTA0IDQuNTA0IDAgMCAxIDIuMzQwOCA3Ljg3MnptMTYuNTk2MyAzLjg1NThMMTMuMTAzOCA4LjM2NCAxNS4xMTkyIDcuMmEuMDc1Ny4wNzU3IDAgMCAxIC4wNzEgMGw0LjgzMDMgMi43OTEzYTQuNDk0NCA0LjQ5NDQgMCAwIDEtLjY3NjUgOC4xMDQydi01LjY3NzJhLjc5Ljc5IDAgMCAwLS40MDctLjY2N3ptMi4wMTA3LTMuMDIzMWwtLjE0Mi0uMDg1Mi00Ljc3MzUtMi43ODE4YS43NzU5Ljc3NTkgMCAwIDAtLjc4NTQgMEw5LjQwOSA5LjIyOTdWNi44OTc0YS4wNjYyLjA2NjIgMCAwIDEgLjAyODQtLjA2MTVsNC44MzAzLTIuNzg2NmE0LjQ5OTIgNC40OTkyIDAgMCAxIDYuNjgwMiA0LjY2ek04LjMwNjUgMTIuODYzbC0yLjAyLTEuMTYzOGEuMDgwNC4wODA0IDAgMCAxLS4wMzgtLjA1NjdWNi4wNzQyYTQuNDk5MiA0LjQ5OTIgMCAwIDEgNy4zNzU3LTMuNDUzN2wtLjE0Mi4wODA1TDguNzA0IDUuNDU5YS43OTQ4Ljc5NDggMCAwIDAtLjM5MjcuNjgxM3ptMS4wOTc2LTIuMzY1NGwyLjYwMi0xLjQ5OTggMi42MDY5IDEuNDk5OHYyLjk5OTRsLTIuNTk3NCAxLjQ5OTctMi42MDY3LTEuNDk5N1oiLz48L3N2Zz4%3D)](https://developers.openai.com/codex/mcp) [![Install in GitHub Copilot](https://img.shields.io/badge/Install_in-GitHub_Copilot-000000?style=for-the-badge&logo=githubcopilot&logoColor=white)](https://vscode.dev/redirect?url=vscode:mcp/install?%7B%22name%22%3A%22fema-mcp-server%22%2C%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40cyanheads%2Ffema-mcp-server%22%5D%7D)
 
 [![Framework](https://img.shields.io/badge/Built%20on-@cyanheads/mcp--ts--core-67E8F9?style=flat-square)](https://www.npmjs.com/package/@cyanheads/mcp-ts-core)
 
@@ -40,7 +40,7 @@ Federal disaster recovery data from FEMA: disaster declarations, public assistan
 | `fema_get_public_assistance` | Find PA project obligations, applicants, mitigation amounts, and county FIPS by disaster or state |
 | `fema_get_housing_assistance` | Individual assistance housing data for a disaster — owner and renter breakdowns and inspection counts by county/ZIP, filterable by county or ZIP |
 | `fema_search_nfip` | Filter NFIP flood insurance claims by location, loss year, and named flood event |
-| `fema_dataframe_describe` | List columns and row counts for staged PA, housing, and NFIP tables |
+| `fema_dataframe_describe` | List columns and row counts for staged OpenFEMA tables |
 | `fema_dataframe_query` | Run a SELECT query against staged FEMA records |
 | `fema_dataframe_drop` | Remove a staged DataCanvas table or view — opt-in, absent from `tools/list` by default |
 | `fema_query_dataset` | Generic OData query against any dataset in the OpenFEMA catalog — escape hatch for datasets the convenience tools don't cover |
@@ -68,6 +68,7 @@ Plugin installs pick up the root `skills/` tree; MCP clients that support the Sk
 ### `fema_search_disasters` <sub>tool</sub>
 
 - Filters: `title`, `state`, `incident_type`, `declaration_type` (`DR`/`EM`/`FM`), inclusive `date_from`/`date_to` (`YYYY-MM-DD`), and `county`. `title`, `incident_type`, and `county` are case-insensitive substring matches. A title such as `harvey` also matches unrelated names such as HARVEYTOWN FIRE. Page with `limit` (1–1000, default 50) and `offset`; a page stops at 100,000 characters and `next_offset` says where to resume.
+- Incident searches try literal substrings first. When the snapshot has no literal match, recognized plurals such as `floods` and `tornadoes` also search for the singular. If no rows match and the type is unknown, `notice` lists the snapshot's incident types.
 - Returns one summary per disaster number with `designated_area_count`, program flags, and declaration totals. With `county`, `total_area_rows` and `matched_areas` (FIPS codes and per-area flags) show the matching areas. Errors: `invalid_state`, `invalid_range` (`date_from` after `date_to`), `request_too_long`.
 - Searches the most recent 10,000 designated-area rows. When capped, results are marked `truncated`, totals are lower bounds, and `notice` names the next `date_to`.
 
@@ -109,14 +110,16 @@ County filters across declarations, housing, and PA recognize terminal County, P
 
 ### `fema_dataframe_describe` <sub>tool</sub>
 
-- Requires `canvas_id` from an assistance or NFIP staging response.
+- Use the `canvas_id` returned by `fema_query_dataset`, an assistance tool, or `fema_search_nfip`.
 - Lists table/view names, column types, nullability, and staged row counts. Typed errors: `canvas_not_found`, `canvas_unavailable`.
 
 ---
 
 ### `fema_dataframe_query` <sub>tool</sub>
 
-- Requires `canvas_id` and one read-only SQL `query`. Use `SELECT` to query staged data or `SHOW <table>` to inspect its schema. Constant `range()` and `generate_series()` can supply a series for gap-filling.
+- Pass `canvas_id` and one read-only statement in `sql`. The exact legacy key `query` still works. Send only one key. Migrate spellings such as `Query` and `q-uery` to `sql`.
+- Use `SELECT` to query staged data or `SHOW <table>` to inspect its schema. Constant `range()` and `generate_series()` can supply a series for gap-filling.
+- DuckDB 2 raises `sql_execution_error` for integer division or remainder by zero. Use `TRY(a // b)` or `TRY(a % b)` for a `NULL` result.
 - Rows are capped at the canvas row limit and 100,000 characters; `truncated`/`shown` and OFFSET guidance appear when the result is cut. Errors: `canvas_unavailable`, `canvas_not_found`, `missing_table`, `invalid_sql`, `non_select_statement`, `multi_statement`, `denied_function`, `plan_operator_not_allowed`, `sql_read_only`, `sql_execution_error` (use `TRY_CAST` or filter incompatible values).
 
 ---
@@ -131,9 +134,11 @@ County filters across declarations, housing, and PA recognize terminal County, P
 
 ### `fema_query_dataset` <sub>tool</sub>
 
-- Requires a case-sensitive OpenFEMA `dataset`; optional OData `filter`/`select`/`orderby`, `limit` (1–10000, default 100), and `offset`. A page stops at 100,000 characters; `next_offset` says where to resume.
-- Returns records and `total_count`. Errors: `unknown_dataset`, `dataset_not_served`, `catalog_unavailable` (retryable), `invalid_filter`, `invalid_select`, `invalid_orderby`, `invalid_odata_syntax`, `request_too_long` (URL past about 8,900 characters), `filter_too_complex` (nested more than 100 levels).
-- For a list of values, use `field in ('a','b')` instead of chained `or` comparisons (about 90 allowed). For `NfipPolicies`, use `propertyState` and `reportedZipCode`, and always include a ZIP filter to avoid timeout.
+- Pass the case-sensitive OpenFEMA `dataset` name. Optional inputs are OData `filter`, `select`, `orderby`, `limit` (1–10000, default 100), `offset`, and `canvas_id`. A page stops at 100,000 characters. Resume at `next_offset` even if staging fails.
+- Returns records and `total_count`. Errors: `canvas_not_found` (expired or missing canvas during staging), `unknown_dataset`, `dataset_not_served`, `catalog_unavailable` (retryable), `invalid_filter`, `invalid_select`, `invalid_orderby`, `invalid_odata_syntax`, `request_too_long` (URL past about 8,900 characters), `filter_too_complex` (nested more than 100 levels).
+- With DataCanvas enabled, a nonempty page at offset 0 that leaves more rows stages up to 50,000 matching records for SQL. Pass an existing `canvas_id` to add a distinct table. Check `canvas_tables` for `dataset`, `table_name`, `staged_count`, and `truncated` before aggregating. If the server cannot stage the match safely, it explains why in `notice` and keeps the inline page.
+- For a list of values, use `field in ('a','b')` instead of chained `or` comparisons (about 90 allowed).
+- For `NfipPolicies`, use `propertyState` and `reportedZipCode`. Filter by five-digit county FIPS with `startswith(censusGeoid,'37021')`. Records missing a GEOID cannot match. Narrow large queries by date or ZIP. The `countyCode` field belongs to `NfipClaims`.
 
 ---
 
@@ -151,13 +156,14 @@ OpenFEMA-specific:
 - Case-insensitive county and incident type filters, using bundled declaration names plus exact PA county spellings. Refresh with `bun run vocabulary:build`: sequential full exports read declarations in ID order and nonnull PA counties without a sort, with bounded transient retries. Each export must match its reported count; a failed or incomplete refresh leaves the snapshot unchanged.
 - `DisasterDeclarationsSummaries` rows collapse to one summary per declaration, with `designated_area_count`
 - `fema_search_nfip` requires `state`, which prevents unbounded 2.7M-row fetches
-- Aggregate PA obligations, housing assistance, and NFIP losses in DuckDB through DataCanvas
+- Aggregate staged assistance, claims, and generic dataset records in DuckDB through DataCanvas
 - No API keys required — OpenFEMA is a free, public API
 
 Agent-friendly output:
 
 - Disaster number is the join key across tools, so calls chain without re-searching
 - Empty searches return empty arrays, zero totals, and a `notice` with guidance for supplied filters on both response surfaces; assistance calls can check declared programs with `fema_get_disaster`. Paging past a nonzero total has separate offset guidance.
+- An OpenFEMA data read that exhausts its retry deadline returns `retry_deadline_exceeded` with the dataset and a recovery hint. Retry shortly or narrow the request. A timeout leaves the match count unknown.
 - Typed errors on every tool (`invalid_state`, `invalid_county_code`, `invalid_range`, `not_found`, `missing_filter`, `unknown_dataset`, `dataset_not_served`, `invalid_filter`, `invalid_select`, `invalid_orderby`, `invalid_odata_syntax`, `request_too_long`, `filter_too_complex`, `canvas_unavailable`), each with a recovery hint
 - `designated_area_count` on search results shows whether `fema_get_disaster` is worth a follow-up
 
@@ -198,7 +204,7 @@ All configuration is validated at startup via Zod schemas in `src/config/server-
 |:---------|:------------|:--------|
 | `FEMA_BASE_URL` | OpenFEMA API root. | `https://www.fema.gov/api/open` |
 | `FEMA_REQUEST_TIMEOUT_MS` | Total time budget in milliseconds for one upstream request, including retries. | `30000` |
-| `CANVAS_PROVIDER_TYPE` | Set `duckdb` for SQL over assistance and NFIP records or `none` for inline paging. The Claude Desktop bundle uses `none`. | `duckdb` |
+| `CANVAS_PROVIDER_TYPE` | Set `duckdb` for SQL over staged OpenFEMA records or `none` for inline paging. The Claude Desktop bundle uses `none`. | `duckdb` |
 | `FEMA_ENABLE_CANVAS_DROP` | Enable the `fema_dataframe_drop` tool. | `false` |
 | `MCP_TRANSPORT_TYPE` | Transport: `stdio` or `http`. | `stdio` |
 | `MCP_SESSION_MODE` | Session mode: `auto`, `stateful`, or `stateless`. | `stateless` |
@@ -213,8 +219,15 @@ All configuration is validated at startup via Zod schemas in `src/config/server-
 | `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | Log export endpoint; logs export only when this is set. | — |
 | `LOGS_DIR` | Directory for log files (Node.js only). | `<server-package-root>/logs` |
 | `OTEL_ENABLED` | Enable [OpenTelemetry instrumentation](https://github.com/cyanheads/mcp-ts-core/tree/main/docs/telemetry). | `false` |
+| `MCP_USAGE_REPORTING` | **Off unless set to `true`.** Opt in to a daily summary of tool-call counts, failure types, and latency, sent to the server's author. Never includes argument values, results, or error messages. Respects `DO_NOT_TRACK`. See [Usage reports](#usage-reports). | unset (off) |
 
 See [`.env.example`](./.env.example) for the full list of optional overrides.
+
+### Usage reports
+
+Usage reports (telemetry) are **off by default**. Nothing is sent unless you set `MCP_USAGE_REPORTING=true`, and `DO_NOT_TRACK` is respected: any value other than `0`, `false`, `no`, or `off` keeps reports off.
+
+When on, the server sends a summary to `https://telemetry.cyanheads.com/v1/reports` once a day and at shutdown: tool-call counts, failure types, latency, the server and runtime versions, OS, and CPU architecture. It identifies the install only by a keyed hash of a random ID and never includes argument values, results, error messages, environment values, or hostnames. Set `MCP_USAGE_REPORTING_ENDPOINT` to use your own receiver. [Full report format](https://github.com/cyanheads/mcp-ts-core/blob/main/framework-skills/api-telemetry/SKILL.md#usage-reports).
 
 ## Running the server
 
@@ -267,7 +280,7 @@ The image defaults to HTTP transport, stateless session mode, and logs to `/var/
 | `src/mcp-server/tools` | Tool definitions (`*.tool.ts`) — one file per tool. |
 | `src/mcp-server/resources` | Resource definitions (`*.resource.ts`). |
 | `src/services/openfema` | OpenFEMA REST API client, plus the case-insensitive name matcher and its bundled name vocabulary. |
-| `src/services/canvas` | DataCanvas integration for PA, housing, and NFIP analytics. |
+| `src/services/canvas` | DataCanvas integration for assistance, claims, and generic dataset queries. |
 | `skills/` | Published agent skill (`fema-guide`), served over MCP via `createApp({ skills })`. |
 | `tests/` | Unit and integration tests mirroring `src/`. |
 
