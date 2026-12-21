@@ -5,12 +5,14 @@
  * @module tests/tools/fema-query-dataset.tool.test
  */
 
+import { CanvasRegistry, DataCanvas, DuckdbProvider } from '@cyanheads/mcp-ts-core/canvas';
 import type { AppConfig } from '@cyanheads/mcp-ts-core/config';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import type { StorageService } from '@cyanheads/mcp-ts-core/storage';
-import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
+import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { femaQueryDataset } from '@/mcp-server/tools/definitions/fema-query-dataset.tool.js';
+import { setCanvas } from '@/services/canvas/canvas-accessor.js';
 import { initOpenFemaService } from '@/services/openfema/openfema-service.js';
 import {
   CATALOG_ROWS,
@@ -26,6 +28,12 @@ import {
   routeFetch,
 } from '../helpers/openfema-fixtures.js';
 import { jsonFallback, renderedText } from '../helpers/rendered-markdown.js';
+
+// Skip only the deliberate 500ms inter-page pacing in the large-match fixtures.
+vi.mock(import('node:timers/promises'), async (original) => ({
+  ...(await original()),
+  setTimeout: vi.fn().mockResolvedValue(undefined),
+}));
 
 const DDS = 'DisasterDeclarationsSummaries';
 const DDS_ROW = {
@@ -600,6 +608,304 @@ describe('fema_query_dataset — format', () => {
       rows: [{ 'a|b': 1, 'c\nd': 2 }],
       total_count: 1,
       returned_count: 1,
+    });
+  });
+});
+
+describe('fema_query_dataset — DataCanvas (#72)', () => {
+  let canvas: DataCanvas;
+  const ctx = createMockContext();
+  const query = { dataset: DDS, limit: 1 };
+
+  beforeEach(() => {
+    const provider = new DuckdbProvider({
+      defaultRowLimit: 100,
+      exportRootPath: './.canvas-exports',
+      memoryLimitMb: 64,
+      schemaSniffRows: 10,
+    });
+    canvas = new DataCanvas(provider, new CanvasRegistry(provider));
+    setCanvas(canvas);
+  });
+  afterEach(async () => {
+    setCanvas(undefined);
+    await canvas.shutdown(ctx);
+  });
+
+  it('keeps fitting, later, empty and past-end pages inline without extra reads', async () => {
+    for (const [count, offset] of [
+      [1, 0],
+      [3, 1],
+      [0, 0],
+      [3, 3],
+    ] as const) {
+      serveMatch(count);
+      const result = await runToolContract(femaQueryDataset, { ...query, offset });
+      expect(result.structuredContent).toMatchObject({
+        total_count: count,
+        returned_count: offset < count ? 1 : 0,
+      });
+      expect(result.structuredContent).not.toHaveProperty('canvas_id');
+    }
+    expect(calledUrls(fetchMock).filter((u) => u.startsWith(endpoint(DDS, 2)))).toHaveLength(4);
+  });
+
+  it.each([50_000, 50_001])(
+    'breaks ties without exposing the extra id or merging projections (%i rows)',
+    async (count) => {
+      serveMatch(count, (i) => ({ state: 'TX', id: i }));
+      const result = await runToolContract(femaQueryDataset, {
+        ...query,
+        filter: "state eq 'TX'",
+        select: 'state',
+        orderby: 'state desc',
+      });
+      expect(result.structuredContent).toMatchObject({
+        next_offset: 1,
+        canvas_tables: [{ staged_count: 50_000, truncated: count > 50_000 }],
+      });
+      const {
+        canvas_id,
+        canvas_tables: [{ table_name }],
+      } = result.structuredContent as {
+        canvas_id: string;
+        canvas_tables: [{ table_name: string }];
+      };
+      const instance = await canvas.acquire(canvas_id, ctx);
+      expect((await instance.query(`SELECT * FROM ${table_name} LIMIT 2`)).rows).toEqual([
+        { state: 'TX' },
+        { state: 'TX' },
+      ]);
+      const urls = calledUrls(fetchMock)
+        .filter((url) => url.startsWith(endpoint(DDS, 2)))
+        .map((url) => new URL(url).searchParams);
+      expect(urls[0]?.get('$orderby')).toBe('state desc');
+      expect(urls.slice(1).map((params) => Number(params.get('$skip')))).toEqual([
+        0, 5000, 10000, 15000, 20000, 25000, 30000, 35000, 40000, 45000,
+      ]);
+      for (const params of urls.slice(1)) {
+        expect(params.get('$select')).toBe('state,id');
+        expect(params.get('$orderby')).toBe('state desc,id');
+        expect(params.get('$filter')).toBe("state eq 'TX'");
+      }
+      expect(contentText(result)).toContain(`**Truncated:** ${count > 50_000}`);
+    },
+  );
+
+  it.each([
+    'missing key',
+    'duplicate key',
+    'count change',
+    'short page',
+    'missing count',
+    'missing rows',
+    'malformed record',
+  ])('retains existing tables and the page after a %s', async (defect) => {
+    const instance = await canvas.acquire(undefined, ctx);
+    await instance.registerTable('existing', [{ n: 1 }]);
+    const count = 10001;
+    fetchMock.mockImplementation(
+      routeFetch([
+        [CATALOG_URL, () => catalogResponse()],
+        [
+          endpoint(DDS, 2),
+          (url) => {
+            const skip = queryParam(url, 'skip') ?? 0;
+            const top = queryParam(url, 'top') ?? 1;
+            if (skip < 10000)
+              return envelopeResponse(
+                DDS,
+                Array.from({ length: top }, (_, i) => ({ id: skip + i })),
+                count,
+              );
+            if (defect === 'missing count') return jsonResponse(200, { [DDS]: [{ id: 10000 }] });
+            if (defect === 'missing rows') return jsonResponse(200, { metadata: { count } });
+            const row =
+              defect === 'missing key'
+                ? {}
+                : defect === 'malformed record'
+                  ? null
+                  : { id: defect === 'duplicate key' ? 0 : 10000 };
+            return envelopeResponse(
+              DDS,
+              defect === 'short page' ? [] : [row],
+              defect === 'count change' ? count + 1 : count,
+            );
+          },
+        ],
+      ]),
+    );
+    const result = await runToolContract(femaQueryDataset, {
+      ...query,
+      canvas_id: instance.canvasId,
+    });
+    expect(result.structuredContent).toMatchObject({
+      next_offset: 1,
+      rows: [{ id: 0 }],
+      notice: expect.stringContaining('Canvas staging was unavailable'),
+    });
+    expect(result.structuredContent).not.toHaveProperty('canvas_tables');
+    expect(contentText(result)).toContain('Canvas staging was unavailable');
+    expect((await instance.describe()).map((table) => table.name)).toEqual(['existing']);
+  });
+
+  it('stages a budget-cut match even when limit exceeds the count', async () => {
+    serveMatch(20, (i) => wideRow(i, 10000));
+    const result = await runToolContract(femaQueryDataset, { ...query, limit: 100 });
+    expect(result.structuredContent).toMatchObject({
+      returned_count: 9,
+      next_offset: 9,
+      canvas_tables: [{ staged_count: 20 }],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    { count: 1, rows: [] },
+    { count: 0, rows: [{ id: 1 }] },
+    { count: -1, rows: [{ id: 1 }] },
+  ])('does not invent a page for inconsistent metadata ($count)', async ({ count, rows }) => {
+    fetchMock
+      .mockResolvedValueOnce(catalogResponse())
+      .mockResolvedValueOnce(envelopeResponse(DDS, rows, count));
+    const result = await runToolContract(femaQueryDataset, query);
+    expect(result.structuredContent).toMatchObject({
+      error: { code: JsonRpcErrorCode.ServiceUnavailable },
+    });
+    expect(contentText(result)).not.toContain('past the end');
+    expect(canvas.countForTenant(ctx)).toBe(0);
+  });
+
+  it('stops waiting for a shared catalog on cancellation and preserves the other caller', async () => {
+    const refresh = Promise.withResolvers<Response>();
+    fetchMock
+      .mockReturnValueOnce(refresh.promise)
+      .mockResolvedValueOnce(envelopeResponse(DDS, [{ id: 1 }], 1));
+    const caller = new AbortController();
+    const pending = runToolContract(femaQueryDataset, query, {
+      context: { signal: caller.signal },
+    });
+    const sibling = runToolContract(femaQueryDataset, query);
+    caller.abort();
+    expect(errorOf(await pending).code).toBe(JsonRpcErrorCode.RequestCancelled);
+    refresh.resolve(catalogResponse());
+    expect((await sibling).structuredContent).toMatchObject({ rows: [{ id: 1 }] });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps sparse rows on both inline surfaces and preserves a caller-sorted id', async () => {
+    serveMatch(5001, (i) =>
+      i === 0 ? { id: '5001', state: null } : { id: String(5001 - i), late: true },
+    );
+    const result = await runToolContract(femaQueryDataset, {
+      ...query,
+      limit: 2,
+      orderby: 'id desc',
+      select: 'id,state,late',
+    });
+    const rows = [
+      { id: '5001', state: null },
+      { id: '5000', late: true },
+    ];
+    expect(result.structuredContent).toMatchObject({
+      rows,
+      next_offset: 2,
+      canvas_tables: [{ staged_count: 5001 }],
+    });
+    expect(jsonFallback((result.content[0] as { text: string }).text)).toMatchObject({
+      rows,
+      canvas_tables: [{ staged_count: 5001 }],
+    });
+    for (const url of calledUrls(fetchMock).slice(1)) {
+      const params = new URL(url).searchParams;
+      expect(params.get('$orderby')).toBe('id desc');
+      expect(params.get('$select')).toBe('id,state,late');
+    }
+  });
+
+  it('does not mask caller cancellation as an unavailable canvas', async () => {
+    const caller = new AbortController();
+    fetchMock
+      .mockResolvedValueOnce(catalogResponse())
+      .mockResolvedValueOnce(envelopeResponse(DDS, [{ id: 1 }], 2))
+      .mockImplementationOnce(async () => {
+        caller.abort();
+        return envelopeResponse(DDS, [{ id: 1 }, { id: 2 }], 2);
+      });
+    const result = await runToolContract(femaQueryDataset, query, {
+      context: { signal: caller.signal },
+    });
+    expect(errorOf(result).code).toBe(JsonRpcErrorCode.RequestCancelled);
+    expect(canvas.countForTenant(ctx)).toBe(0);
+  });
+
+  it('charges the catalog wait to the primary read and starts no staging after the deadline', async () => {
+    const start = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(start);
+    try {
+      fetchMock
+        .mockImplementationOnce(async () => {
+          now.mockReturnValue(start + 29_000);
+          return catalogResponse();
+        })
+        .mockImplementationOnce(async () => {
+          now.mockReturnValue(start + 51_000);
+          return envelopeResponse(DDS, [{ id: 1 }], 2);
+        });
+      const result = await runToolContract(femaQueryDataset, query);
+      expect(result.structuredContent).toMatchObject({
+        next_offset: 1,
+        notice: expect.stringContaining('staging deadline elapsed'),
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(canvas.countForTenant(ctx)).toBe(0);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it('returns malformed and expired canvas errors through both surfaces', async () => {
+    serveMatch(3);
+    for (const [canvas_id, reason] of [
+      ['invalid', 'invalid_arguments'],
+      ['Ab_012-xy9', 'canvas_not_found'],
+    ] as const) {
+      const result = await runToolContract(femaQueryDataset, { ...query, canvas_id });
+      expect(errorOf(result).data.reason).toBe(reason);
+      expect(contentText(result)).toContain(reason);
+    }
+  });
+
+  it('keeps inline continuation and stages sparse rows using values beyond the sniff window', async () => {
+    serveMatch(1253, (i) => ({
+      code: '001',
+      amount: i < 1252 ? null : 1.5,
+      mixed: i === 1252 ? '004' : 2,
+      ...(i === 1252 ? { late: [{ a: [1] }] } : {}),
+    }));
+    const result = await runToolContract(femaQueryDataset, query);
+    expect(result.structuredContent).toMatchObject({
+      returned_count: 1,
+      next_offset: 1,
+      canvas_tables: [{ dataset: DDS, staged_count: 1253, truncated: false }],
+    });
+    const {
+      canvas_id,
+      canvas_tables: [{ table_name }],
+    } = result.structuredContent as { canvas_id: string; canvas_tables: [{ table_name: string }] };
+    const text = renderedText(contentText(result)).join(' ');
+    for (const value of [canvas_id, table_name, '1253', 'false']) expect(text).toContain(value);
+    const instance = await canvas.acquire(canvas_id, ctx);
+    const sql = await instance.query(
+      `SELECT code, amount, typeof(amount) AS kind, mixed, late FROM ${table_name} WHERE amount IS NOT NULL`,
+    );
+    expect(sql.rows).toEqual([
+      { code: '001', amount: 1.5, kind: 'DOUBLE', mixed: '004', late: '[{"a":[1]}]' },
+    ]);
+    const reused = await runToolContract(femaQueryDataset, { ...query, canvas_id });
+    expect(reused.structuredContent).toMatchObject({
+      canvas_id,
+      canvas_tables: [{ table_name: expect.not.stringMatching(table_name) }],
     });
   });
 });

@@ -1116,6 +1116,29 @@ describe('fetchDataset — catalog version resolution', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it('bounds the catalog wait by the remaining page budget without cancelling a sibling', async () => {
+    const refresh = Promise.withResolvers<Response>();
+    fetchMock
+      .mockReturnValueOnce(refresh.promise)
+      .mockImplementation(async () => envelopeResponse(DDS, [{ id: 1 }]));
+    const deadline = new AbortController();
+    const original = AbortSignal.timeout;
+    const timer = vi
+      .spyOn(AbortSignal, 'timeout')
+      .mockImplementation((ms) => (ms === 2000 ? deadline.signal : original(ms)));
+    try {
+      const pending = svc.fetchDataset(DDS, { top: 1 }, queryCtx(), { deadlineMs: 2000 });
+      const sibling = svc.fetchDataset(DDS, { top: 1 }, queryCtx());
+      deadline.abort(new DOMException('Page expired', 'TimeoutError'));
+      refresh.resolve(catalogResponse());
+      await expect(sibling).resolves.toMatchObject({ rows: [{ id: 1 }] });
+      await expect(pending).rejects.toMatchObject({ data: { reason: 'catalog_unavailable' } });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      timer.mockRestore();
+    }
+  });
+
   it('concurrent calls during a refresh share one in-flight catalog request', async () => {
     let releaseCatalog!: () => void;
     const catalogGate = new Promise<void>((resolve) => {

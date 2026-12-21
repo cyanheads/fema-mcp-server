@@ -55,8 +55,7 @@ describe('femaDataframeQuery', () => {
     const ctx = createQueryContext();
     const input = femaDataframeQuery.input.parse({
       canvas_id: 'Ab_012-xy9',
-      query:
-        'SELECT year_of_loss, COUNT(*) as claims, SUM(amount_paid_building) as total_building FROM spilled_abc123 GROUP BY year_of_loss ORDER BY year_of_loss',
+      sql: 'SELECT year_of_loss, COUNT(*) as claims, SUM(amount_paid_building) as total_building FROM spilled_abc123 GROUP BY year_of_loss ORDER BY year_of_loss',
     });
     const result = await femaDataframeQuery.handler(input, ctx);
     expect(result.canvas_id).toBe('Ab_012-xy9');
@@ -70,7 +69,7 @@ describe('femaDataframeQuery', () => {
     const ctx = createMockContext({ errors: femaDataframeQuery.errors });
     const input = femaDataframeQuery.input.parse({
       canvas_id: 'Ab_012-xy9',
-      query: 'SELECT * FROM t',
+      sql: 'SELECT * FROM t',
     });
     await expect(femaDataframeQuery.handler(input, ctx)).rejects.toMatchObject({
       code: JsonRpcErrorCode.ServiceUnavailable,
@@ -128,7 +127,7 @@ describe('femaDataframeQuery', () => {
     const ctx = createQueryContext();
     const input = femaDataframeQuery.input.parse({
       canvas_id: 'Cap012-xy9',
-      query: 'SELECT year_of_loss FROM df_nfip_abc123',
+      sql: 'SELECT year_of_loss FROM df_nfip_abc123',
     });
     const result = await femaDataframeQuery.handler(input, ctx);
 
@@ -156,7 +155,7 @@ describe('femaDataframeQuery', () => {
     });
     const result = await runToolContract(femaDataframeQuery, {
       canvas_id: 'Cap012-xy9',
-      query: 'SELECT year_of_loss FROM df_nfip_abc123',
+      sql: 'SELECT year_of_loss FROM df_nfip_abc123',
     });
     expect(result.structuredContent).toMatchObject({
       rows,
@@ -174,7 +173,7 @@ describe('femaDataframeQuery', () => {
     const ctx = createQueryContext();
     const input = femaDataframeQuery.input.parse({
       canvas_id: 'Ab_012-xy9',
-      query: 'SELECT * FROM df_nfip_abc123',
+      sql: 'SELECT * FROM df_nfip_abc123',
     });
     await femaDataframeQuery.handler(input, ctx);
     expect(getEnrichment(ctx)).toEqual({});
@@ -275,7 +274,7 @@ describe('femaDataframeQuery — response budget (#46)', () => {
     });
     const result = await runToolContract(femaDataframeQuery, {
       canvas_id: 'Bud012-xy9',
-      query: 'SELECT id, label FROM df_nfip_abc123 ORDER BY id',
+      sql: 'SELECT id, label FROM df_nfip_abc123 ORDER BY id',
     });
     expect(result.isError).not.toBe(true);
     const text = (result.content as Array<{ text?: string }>).map((b) => b.text ?? '').join('\n');

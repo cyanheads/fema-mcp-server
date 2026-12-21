@@ -18,12 +18,23 @@ import {
   VOCABULARY_AS_OF,
 } from '@/services/openfema/name-vocabulary.js';
 
+const legacyAreas = [
+  ['Anchorage', 'Borough'],
+  ['Georgetown - Quitman', 'County'],
+  ['Hoonah Angoon', 'Census Area'],
+  ['Juneau', 'Borough'],
+  ['Prince of Wales-Outer Ketchikan', 'Census Area'],
+  ['Sitka', 'Borough'],
+  ['Yakutat', 'Borough'],
+] as const;
+
 const countyVocabulary = [
   ...new Set([
     ...PA_COUNTIES,
+    ...legacyAreas.flatMap(([name, type]) => [`${name} (${type})`, `${name} ${type}`]),
     ...DESIGNATED_AREAS.flatMap((area) => {
-      const typed = /^(.+) \((County|Parish|Borough|Census Area)\)$/.exec(area);
-      return typed ? [area, `${typed[1]} ${typed[2]}`] : [area];
+      const typed = /^(.+) \(?(County|Parish|Borough|Census Area)\)?$/.exec(area);
+      return typed ? [`${typed[1]} ${typed[2]}`, `${typed[1]} (${typed[2]})`] : [area];
     }),
   ]),
 ];
@@ -45,23 +56,28 @@ describe('countySpellings', () => {
 
   it.each([
     ['Harris', 'County'],
+    ['Dade', 'County'],
+    ...legacyAreas,
     ['St. John the Baptist', 'Parish'],
     ['Lake and Peninsula', 'Borough'],
     ['Yukon-Koyukuk', 'Census Area'],
-  ])('translates terminal %s %s in both directions without broadening (#58)', (name, type) => {
-    const plain = `${name} ${type}`;
-    const parenthesized = `${name} (${type})`;
-    for (const form of [plain, parenthesized]) {
-      for (const input of [form, form.toLowerCase(), form.toUpperCase(), `  ${form}\t`]) {
-        const spellings = countySpellings(input);
-        expect(spellings).toContain(plain);
-        expect(spellings).toContain(parenthesized);
-        expect(spellings).toContain(input.trim());
-        expect(spellings).not.toContain(name);
-        expect(spellings.some((s) => `${name}son ${type}`.includes(s))).toBe(false);
+  ] as const)(
+    'translates terminal %s %s in both directions without broadening (#58)',
+    (name, type) => {
+      const plain = `${name} ${type}`;
+      const parenthesized = `${name} (${type})`;
+      for (const form of [plain, parenthesized]) {
+        for (const input of [form, form.toLowerCase(), form.toUpperCase(), `  ${form}\t`]) {
+          const spellings = countySpellings(input);
+          expect(spellings).toContain(plain);
+          expect(spellings).toContain(parenthesized);
+          expect(spellings).toContain(input.trim());
+          expect(spellings).not.toContain(name);
+          expect(spellings.some((s) => `${name}son ${type}`.includes(s))).toBe(false);
+        }
       }
-    }
-  });
+    },
+  );
 
   it('keeps unknown typed-name fallbacks without synthetic aliases or lost OData quoting (#58)', () => {
     expect(countySpellings("McZqx O'Brien County")).toEqual([
@@ -124,8 +140,8 @@ describe('countySpellings', () => {
 
   /**
    * PA's `county` stores `DeKalb County`, `St. John the Baptist Parish`, and `St. Louis, City of`
-   * where `designatedArea` stores `DeKalb (County)`, `St. John the Baptist (Parish)`, and
-   * `St. Louis`. The `<name> <type>` forms resolve from the snapshot and lead the list; the
+   * alongside legacy declaration forms like `DeKalb (County)` and `St. John the Baptist (Parish)`.
+   * The `<name> <type>` forms resolve from the snapshot and lead the list; the
    * `, City of` / `, Municipality of` and en-dash `Valdez–Cordova` forms resolve directly
    * from the PA snapshot, alongside the declaration-derived forms.
    */
@@ -190,6 +206,57 @@ describe('countySpellings', () => {
 });
 
 describe('incidentTypeSpellings', () => {
+  it('matches plural incident names and words as their singular substrings (#73)', () => {
+    expect(INCIDENT_TYPES).toContain('Explosion');
+    const pairs = [
+      ...INCIDENT_TYPES.filter((type) => !type.endsWith('s')).map(
+        (type) => [`${type}s`, type] as const,
+      ),
+      ['tornadoes', 'Tornado'],
+      ['storms', 'Storm'],
+      ['ice storms', 'Ice Storm'],
+      ['breaks', 'Break'],
+      ['causes', 'Cause'],
+      ['depressions', 'Depression'],
+      ['eruptions', 'Eruption'],
+      ['landslides', 'Landslide'],
+      ['dams', 'Dam'],
+      ['levees', 'Levee'],
+      ['levee breaks', 'Levee Break'],
+    ] as const;
+    for (const [plural, singular] of pairs) {
+      const expected = INCIDENT_TYPES.filter((type) =>
+        type.toLowerCase().includes(singular.toLowerCase()),
+      );
+      for (const term of [plural, plural.toUpperCase(), plural.toLowerCase(), `  ${plural}  `]) {
+        const forms = incidentTypeSpellings(term);
+        expect(forms).toContain(term.trim());
+        expect(forms.length).toBeLessThanOrEqual(6);
+        expect(
+          INCIDENT_TYPES.filter((type) => forms.some((form) => type.includes(form))),
+          term,
+        ).toEqual(expected);
+      }
+    }
+  });
+  it.each([
+    'Winds',
+    'Fishing Losses',
+    'Toxic Substances',
+    'orr',
+    'es',
+    'as',
+    'orms',
+    'fireside',
+    'floodes',
+    'windss',
+  ])('preserves literal matches and unrelated fragments for %s', (input) => {
+    const actual = incidentTypeSpellings(input);
+    expect(actual).toContain(input);
+    expect(INCIDENT_TYPES.filter((type) => actual.some((form) => type.includes(form)))).toEqual(
+      INCIDENT_TYPES.filter((type) => type.toLowerCase().includes(input.toLowerCase())),
+    );
+  });
   it.each([
     ['hurricane', ['Hurricane', 'hurricane', 'HURRICANE']],
     ['HURRICANE', ['Hurricane', 'HURRICANE', 'hurricane']],

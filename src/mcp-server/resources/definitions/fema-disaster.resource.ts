@@ -22,6 +22,14 @@ export const femaDisasterResource = resource('fema://disaster/{disasterNumber}',
   }),
   errors: [
     {
+      reason: 'retry_deadline_exceeded',
+      thrownBy: 'service',
+      code: JsonRpcErrorCode.Timeout,
+      when: 'OpenFEMA did not complete a declaration read within the retry deadline.',
+      recovery: 'Retry the same disaster number shortly.',
+      retryable: true,
+    },
+    {
       reason: 'not_found',
       code: JsonRpcErrorCode.NotFound,
       when: 'The disaster number is malformed, out of range, or matches no declaration.',

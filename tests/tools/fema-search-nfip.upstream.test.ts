@@ -367,7 +367,7 @@ describe('fema_search_nfip — NfipClaims v3, DuckDB canvas', () => {
           femaDataframeQuery,
           {
             canvas_id: out.canvas_id,
-            query: `SELECT flood_event, COUNT(*) AS claims FROM ${out.canvas_table} GROUP BY flood_event ORDER BY flood_event`,
+            sql: `SELECT flood_event, COUNT(*) AS claims FROM ${out.canvas_table} GROUP BY flood_event ORDER BY flood_event`,
           },
           { context: { tenantId: 'default' } },
         );

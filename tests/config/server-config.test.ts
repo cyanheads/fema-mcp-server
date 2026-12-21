@@ -13,6 +13,24 @@ async function loadBaseUrl(value?: string): Promise<string> {
   return getServerConfig().baseUrl;
 }
 
+describe('canvas drop gate', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it.each([
+    [undefined, false],
+    ['false', false],
+    ['true', true],
+    ['enabled', true],
+    ['invalid', false],
+  ] as const)('reads %s before startup validation', async (value, expected) => {
+    vi.stubEnv('FEMA_ENABLE_CANVAS_DROP', value);
+    const { canvasDropEnabled } = await import('@/config/server-config.js');
+    expect(canvasDropEnabled()).toBe(expected);
+  });
+});
+
 describe('getServerConfig — FEMA_BASE_URL', () => {
   afterEach(() => {
     vi.unstubAllEnvs();

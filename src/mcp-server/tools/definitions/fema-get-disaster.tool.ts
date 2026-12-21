@@ -145,6 +145,14 @@ export const femaGetDisaster = tool('fema_get_disaster', {
   },
   errors: [
     {
+      reason: 'retry_deadline_exceeded',
+      thrownBy: 'service',
+      code: JsonRpcErrorCode.Timeout,
+      when: 'OpenFEMA did not complete a declaration read within the retry deadline.',
+      recovery: 'Retry the same disaster number shortly.',
+      retryable: true,
+    },
+    {
       reason: 'not_found',
       code: JsonRpcErrorCode.NotFound,
       when: 'No declaration found with the given disaster number.',

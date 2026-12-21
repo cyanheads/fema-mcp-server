@@ -486,6 +486,15 @@ export const femaSearchNfip = tool('fema_search_nfip', {
   },
   errors: [
     {
+      reason: 'retry_deadline_exceeded',
+      thrownBy: 'service',
+      code: JsonRpcErrorCode.Timeout,
+      when: 'OpenFEMA did not complete a claims read within the retry deadline.',
+      recovery:
+        'Retry shortly or narrow the search by ZIP (zip_code) or loss years (year_from and year_to).',
+      retryable: true,
+    },
+    {
       reason: 'invalid_state',
       code: JsonRpcErrorCode.ValidationError,
       when: 'The state parameter is not a valid 2-letter US state/territory code.',

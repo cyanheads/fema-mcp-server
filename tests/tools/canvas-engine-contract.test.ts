@@ -4,6 +4,7 @@
  */
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+import type { AnyToolDefinition } from '@cyanheads/mcp-ts-core';
 import { CanvasRegistry, DataCanvas, DuckdbProvider } from '@cyanheads/mcp-ts-core/canvas';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
@@ -41,7 +42,7 @@ it('advertises and returns the DuckDB data-conversion reason on both client surf
     await instance.registerTable('claims', [{ amount: 'bad' }, { amount: '2' }]);
     const result = await runToolContract(
       femaDataframeQuery,
-      { canvas_id: instance.canvasId, query: 'SELECT CAST(amount AS INTEGER) FROM claims' },
+      { canvas_id: instance.canvasId, sql: 'SELECT CAST(amount AS INTEGER) FROM claims' },
       { context: { tenantId: 'default' } },
     );
     expect(result.isError).toBe(true);
@@ -64,7 +65,7 @@ it('advertises and returns the DuckDB data-conversion reason on both client surf
       femaDataframeQuery,
       {
         canvas_id: instance.canvasId,
-        query: 'SELECT TRY_CAST(amount AS INTEGER) AS amount FROM claims',
+        sql: 'SELECT TRY_CAST(amount AS INTEGER) AS amount FROM claims',
       },
       { context: { tenantId: 'default' } },
     );
@@ -100,12 +101,55 @@ describe('fema_dataframe_query against a real DuckDB canvas', () => {
     await canvas.shutdown(context);
   });
 
-  const run = (query: string, id = canvasId) =>
+  const run = (sql: string, id = canvasId) =>
     runToolContract(
       femaDataframeQuery,
-      { canvas_id: id, query },
+      { canvas_id: id, sql },
       { context: { tenantId: 'default' } },
     );
+
+  it.each(['query', 'sql'])('runs %s through the same read-only SQL gate (#71)', async (key) => {
+    const execute = (sql: string) =>
+      runToolContract<AnyToolDefinition>(
+        femaDataframeQuery,
+        { canvas_id: canvasId, [key]: sql },
+        { context: { tenantId: 'default' } },
+      );
+    const result = await execute("SELECT amount FROM claims WHERE county_code = '48201'");
+    expect(result.structuredContent).toEqual({
+      canvas_id: canvasId,
+      row_count: 1,
+      rows: [{ amount: '2' }],
+    });
+    expect(renderedText(contentText(result))).toEqual([
+      `1 rows | Canvas: ${canvasId}`,
+      'amount',
+      '2',
+    ]);
+    const blocked = await execute('DELETE FROM claims');
+    expect(blocked.structuredContent).toMatchObject({
+      error: { data: { reason: 'non_select_statement' } },
+    });
+    expect(contentText(blocked)).toContain('non_select_statement');
+  });
+
+  it.each(['//', '%'])(
+    'supports NULL on zero divisors with TRY for integer %s',
+    async (operator) => {
+      const expression = `4 ${operator} CAST(amount AS INTEGER)`;
+      const result = await run(
+        `SELECT TRY(${expression}) AS n FROM (VALUES (0), (2)) AS t(amount) ORDER BY amount`,
+      );
+      expect(result.structuredContent).toMatchObject({
+        rows: [{ n: null }, { n: operator === '//' ? 2 : 0 }],
+      });
+      expect(contentText(result)).toContain('| null |');
+      const failed = await run(`SELECT 4 ${operator} 0 AS n`);
+      expect(failed.structuredContent).toMatchObject({
+        error: { data: { reason: 'sql_execution_error' } },
+      });
+    },
+  );
 
   it('shows the columns of a staged table', async () => {
     const result = await run('SHOW claims');

@@ -542,6 +542,82 @@ describe('femaSearchDisasters — date filters', () => {
 });
 
 describe('femaSearchDisasters — empty match', () => {
+  it.each([0, 50])(
+    'lists all snapshot types for an unknown incident at offset %i (#73)',
+    async (offset) => {
+      const fetchDisasters = vi.fn().mockResolvedValue({ rows: [], count: 0 });
+      await setMock({ fetchDisasters });
+      const result = await runToolContract(femaSearchDisasters, {
+        incident_type: "McZqx's",
+        state: 'WA',
+        offset,
+      });
+      expect(fetchDisasters.mock.calls[0]?.[0].filter).toContain(
+        "state eq 'WA' and (substringof('McZqx''s', incidentType)",
+      );
+      const notice = (result.structuredContent as { notice: string }).notice;
+      expect(notice).toContain('state, incident_type');
+      expect(notice).toContain('snapshot');
+      expect(notice).toContain(INCIDENT_TYPES.join(', '));
+      expect(contentText(result)).toContain(notice);
+    },
+  );
+
+  it.each([' ', 'Winds', 'losse', 'fLoOdS', 'explosions', 'STORMS'])(
+    'keeps ordinary empty guidance for %j (#73)',
+    async (incident_type) => {
+      await setMock({ fetchDisasters: vi.fn().mockResolvedValue({ rows: [], count: 0 }) });
+      const result = await runToolContract(femaSearchDisasters, { incident_type, state: 'WA' });
+      const notice = (result.structuredContent as { notice: string }).notice;
+      expect(notice).toContain('Broaden');
+      expect(notice).not.toContain('snapshot');
+      expect(contentText(result)).toContain(notice);
+    },
+  );
+
+  it('combines plural and stored incident spellings with state in one query (#73)', async () => {
+    const fetchDisasters = vi.fn().mockResolvedValue({
+      rows: [makeDisasterRow({ incidentType: 'Flood', state: 'WA' })],
+      count: 1,
+    });
+    await setMock({ fetchDisasters });
+    const result = await runToolContract(femaSearchDisasters, {
+      incident_type: ' fLoOdS ',
+      state: 'WA',
+    });
+    expect(fetchDisasters).toHaveBeenCalledTimes(1);
+    const filter = fetchDisasters.mock.calls[0]?.[0].filter;
+    expect(filter).toContain("state eq 'WA' and (");
+    expect(filter).toContain("substringof('Flood', incidentType)");
+    expect(filter).toContain("substringof('fLoOdS', incidentType)");
+    expect(result.structuredContent).toMatchObject({
+      declarations: [expect.objectContaining({ incident_type: 'Flood' })],
+    });
+    expect(contentText(result)).toContain('Flood');
+  });
+  it.each([0, 1])('preserves a new upstream incident name at offset %i (#73)', async (offset) => {
+    const incidentType = "McZqx's";
+    const fetchDisasters = vi
+      .fn()
+      .mockResolvedValue({ rows: [makeDisasterRow({ incidentType })], count: 1 });
+    await setMock({ fetchDisasters });
+    const result = await runToolContract(femaSearchDisasters, {
+      incident_type: incidentType,
+      offset,
+    });
+    expect(fetchDisasters.mock.calls[0]?.[0].filter).toContain(
+      "substringof('McZqx''s', incidentType)",
+    );
+    expect(result.structuredContent).toMatchObject({
+      total_declarations: 1,
+      declarations: offset ? [] : [expect.objectContaining({ incident_type: incidentType })],
+    });
+    expect(contentText(result)).toContain(offset ? 'last valid offset is 0' : incidentType);
+    expect(contentText(result)).not.toContain('snapshot');
+    expect(result.structuredContent).not.toMatchObject({
+      notice: expect.stringContaining('snapshot'),
+    });
+  });
   it('does not invent a last valid offset when the whole capped window is on its boundary day', async () => {
     await setMock({
       fetchDisasters: vi.fn().mockResolvedValue({ rows: [makeDisasterRow()], count: 10001 }),
@@ -769,7 +845,7 @@ describe('femaSearchDisasters — case-insensitive name filters (#41)', () => {
    * OpenFEMA accepts an `or` chain of 93 comparisons and rejects 94 with "maximum nesting depth
    * of 100 exceeded" (measured 2026-10-16); each `and`/`or` and each parenthesized group adds a
    * level, so comparisons plus groups bounds the levels a filter uses. Any input resolves to at
-   * most 8 county and 6 incident-type spellings, so no input can pass 4 + 8 + 6 + 2 = 20.
+   * most 12 county and 6 incident-type spellings, so no input can pass 5 + 12 + 6 + 2 = 25.
    */
   it('stays far inside the nesting limit with the most ambiguous inputs and every filter set', async () => {
     const mostAmbiguous = (spell: (input: string) => string[], vocabulary: readonly string[]) => {

@@ -13,13 +13,13 @@ import { getCanvas } from '@/services/canvas/canvas-accessor.js';
 export const femaDataframeDescribe = tool('fema_dataframe_describe', {
   title: 'Describe FEMA DataCanvas Tables',
   description:
-    'List tables and column schemas for staged NFIP claims, PA projects, and housing records. ' +
+    'List tables and column schemas for staged OpenFEMA datasets, NFIP claims, PA projects, and housing records. ' +
     'Call this before fema_dataframe_query to discover the exact table name, column names, and DuckDB data types needed to write valid SQL. ' +
     'Compare each staged count with the source tool’s total before using it for a full-match aggregate.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   input: z.object({
     canvas_id: CanvasIdSchema.describe(
-      'Canvas ID returned by fema_search_nfip, fema_get_public_assistance, or fema_get_housing_assistance.',
+      'Canvas ID returned by fema_query_dataset, fema_search_nfip, fema_get_public_assistance, or fema_get_housing_assistance.',
     ),
   }),
   output: z.object({

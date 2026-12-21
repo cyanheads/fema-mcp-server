@@ -1236,13 +1236,7 @@ describe('fema_search_nfip — canvas enabled, match overflows the preview', () 
 
 describe('fema_search_nfip — notice matrix', () => {
   type Kind =
-    | 'none'
-    | 'continuation'
-    | 'past-end'
-    | 'spill'
-    | 'spill-capped'
-    | 'empty'
-    | 'other error';
+    'none' | 'continuation' | 'past-end' | 'spill' | 'spill-capped' | 'empty' | 'other error';
   const classify = (result: ContractResult): Kind => {
     if (result.isError) {
       return 'other error';

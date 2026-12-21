@@ -20,22 +20,50 @@ const index = (values: readonly string[]): IndexedVocabulary =>
   values.map((value) => [value, value.toLowerCase()] as const);
 
 /**
- * `designatedArea` stores a county as `DeKalb (County)`; PA's `county` stores the same area as
- * `DeKalb County`. Indexing both forms lets a caller typing the PA form in any case resolve
- * to its stored casing.
+ * These typed names from the October 2026 snapshot disappeared or changed beyond punctuation.
+ * Preserve their suffix matches without assuming a renamed area has the same boundaries.
  */
-const AREA_TYPE = /^(.+) \((County|Parish|Borough|Census Area)\)$/;
+const LEGACY_AREAS = [
+  'Anchorage (Borough)',
+  'Georgetown - Quitman (County)',
+  'Hoonah Angoon (Census Area)',
+  'Juneau (Borough)',
+  'Prince of Wales-Outer Ketchikan (Census Area)',
+  'Sitka (Borough)',
+  'Yakutat (Borough)',
+];
 
 const AREA_VOCABULARY = index([
   ...new Set([
     ...PA_COUNTIES,
-    ...DESIGNATED_AREAS.flatMap((area) => {
-      const typed = AREA_TYPE.exec(area);
-      return typed ? [area, `${typed[1]} ${typed[2]}`] : [area];
+    ...[...DESIGNATED_AREAS, ...LEGACY_AREAS].flatMap((area) => {
+      const typed = /^(.+) \(?(County|Parish|Borough|Census Area)\)?$/.exec(area);
+      return typed ? [`${typed[1]} ${typed[2]}`, `${typed[1]} (${typed[2]})`] : [area];
     }),
   ]),
 ]);
 const INCIDENT_TYPE_VOCABULARY = index(INCIDENT_TYPES);
+
+/**
+ * Generate plurals from whole words and suffix phrases (e.g. Ice Storm). Stripping
+ * suffixes from arbitrary input would widen fragments like `orms` to `orm`.
+ */
+const incidentPlurals = new Map<string, string[]>();
+for (const [, type] of INCIDENT_TYPE_VOCABULARY) {
+  for (const word of type.matchAll(/[^ /-]+/g)) {
+    for (const term of [word[0], type.slice(word.index)]) {
+      if (term.endsWith('s')) continue;
+      const forms = storedSpellingsIn(term, INCIDENT_TYPE_VOCABULARY);
+      incidentPlurals.set(`${term}s`, forms);
+      if (term === 'tornado') incidentPlurals.set('tornadoes', forms);
+    }
+  }
+}
+// A literal substring always takes precedence, including after a vocabulary refresh.
+for (const plural of incidentPlurals.keys()) {
+  if (INCIDENT_TYPE_VOCABULARY.some(([, type]) => type.includes(plural)))
+    incidentPlurals.delete(plural);
+}
 
 /**
  * Title Case: a letter opening the value or following a space, hyphen, en dash, apostrophe,
@@ -81,7 +109,7 @@ function spellingsIn(input: string, vocabulary: IndexedVocabulary): string[] {
 
 /**
  * Exact-case spellings of a county or other designated-area name, resolved against the
- * declaration `designatedArea` values, their `<name> <type>` forms, and PA `county` values.
+ * declaration `designatedArea` values, both terminal type forms, and PA `county` values.
  * Recognized terminal area types accept either parentheses form, without broadening to a
  * bare name. Unknown counterparts add no synthetic aliases, preserving existing fallbacks
  * and avoiding URL growth for long names that cannot occur in the snapshot.
@@ -113,9 +141,12 @@ export function countySpellings(input: string): string[] {
   return original;
 }
 
-/** Exact-case spellings of an incident type fragment, resolved against OpenFEMA's incident types. */
+/** Prefer literal matches. A known plural also searches for the stored singular spellings. */
 export function incidentTypeSpellings(input: string): string[] {
-  return spellingsIn(input, INCIDENT_TYPE_VOCABULARY);
+  const original = spellingsIn(input, INCIDENT_TYPE_VOCABULARY);
+  const singular = incidentPlurals.get(input.trim().toLowerCase());
+  if (!singular) return original;
+  return [...original, ...singular];
 }
 
 /**

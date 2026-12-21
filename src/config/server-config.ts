@@ -31,13 +31,23 @@ const ServerConfigSchema = z.object({
     .describe('Enable destructive removal of tables and views from a DataCanvas'),
 });
 
+const dropFlag = 'FEMA_ENABLE_CANVAS_DROP';
+const DropGateSchema = z.object({
+  enableCanvasDrop: ServerConfigSchema.shape.enableCanvasDrop.catch(false),
+});
+
+/** Keep deletion off until setup reports any invalid configuration through the startup banner. */
+export function canvasDropEnabled(): boolean {
+  return parseEnvConfig(DropGateSchema, { enableCanvasDrop: dropFlag }).enableCanvasDrop;
+}
+
 let _config: z.infer<typeof ServerConfigSchema> | undefined;
 
 export function getServerConfig() {
   _config ??= parseEnvConfig(ServerConfigSchema, {
     baseUrl: 'FEMA_BASE_URL',
     requestTimeoutMs: 'FEMA_REQUEST_TIMEOUT_MS',
-    enableCanvasDrop: 'FEMA_ENABLE_CANVAS_DROP',
+    enableCanvasDrop: dropFlag,
   });
   return _config;
 }

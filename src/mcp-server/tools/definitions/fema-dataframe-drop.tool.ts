@@ -6,7 +6,7 @@
 import { disabledTool, tool, z } from '@cyanheads/mcp-ts-core';
 import { CanvasIdSchema } from '@cyanheads/mcp-ts-core/canvas';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
-import { getServerConfig } from '@/config/server-config.js';
+import { canvasDropEnabled } from '@/config/server-config.js';
 import { renderJson, renderLiteral, requiresJson } from '@/mcp-server/tools/literal-markdown.js';
 import { getCanvas } from '@/services/canvas/canvas-accessor.js';
 
@@ -24,7 +24,7 @@ const femaDataframeDropDefinition = tool('fema_dataframe_drop', {
   },
   input: z.object({
     canvas_id: CanvasIdSchema.describe(
-      'Canvas ID returned by fema_search_nfip, fema_get_public_assistance, or fema_get_housing_assistance.',
+      'Canvas ID returned by fema_query_dataset, fema_search_nfip, fema_get_public_assistance, or fema_get_housing_assistance.',
     ),
     table_name: z
       .string()
@@ -103,7 +103,7 @@ const femaDataframeDropDefinition = tool('fema_dataframe_drop', {
   ],
 });
 
-export const femaDataframeDrop = getServerConfig().enableCanvasDrop
+export const femaDataframeDrop = canvasDropEnabled()
   ? femaDataframeDropDefinition
   : disabledTool(femaDataframeDropDefinition, {
       reason: 'DataCanvas deletion is disabled in this deployment.',

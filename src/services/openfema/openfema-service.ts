@@ -8,9 +8,11 @@
 import type { Context } from '@cyanheads/mcp-ts-core';
 import type { AppConfig } from '@cyanheads/mcp-ts-core/config';
 import {
+  JsonRpcErrorCode,
   McpError,
   notFound,
   serviceUnavailable,
+  timeout,
   validationError,
 } from '@cyanheads/mcp-ts-core/errors';
 import type { StorageService } from '@cyanheads/mcp-ts-core/storage';
@@ -373,10 +375,33 @@ export class OpenFemaService {
     ctx: Context,
     { deadlineMs }: { deadlineMs?: number } = {},
   ): Promise<DatasetPage<T>> {
-    const version = await this.resolveVersion(dataset, ctx);
+    const started = Date.now();
+    /** Bound this caller's catalog wait only. The data read uses the remaining retry
+     * budget so expiry is a timeout and only caller cancellation aborts the retry loop. */
+    const catalogSignal =
+      deadlineMs === undefined
+        ? ctx.signal
+        : AbortSignal.any([ctx.signal, AbortSignal.timeout(deadlineMs)]);
+    const version = await this.resolveVersion(dataset, ctx, catalogSignal);
+    const remaining = deadlineMs === undefined ? undefined : deadlineMs - (Date.now() - started);
+    if (remaining !== undefined && remaining <= 0) {
+      throw timeout(`The OpenFEMA ${dataset} read timed out.`, {
+        dataset,
+        reason: 'retry_deadline_exceeded',
+        ...ctx.recoveryFor('retry_deadline_exceeded'),
+      });
+    }
     // The catalog lists itself only as `DataSets`, so its `OpenFemaDataSets` alias is no listed name.
     const missing = dataset === CATALOG_DATASET ? notAtOpenFema : notServed;
-    const page = await this.request<T>(dataset, version, opts, ctx, { missing, deadlineMs });
+    const page = await this.request<T>(dataset, version, opts, ctx, {
+      missing,
+      deadlineMs: remaining,
+      requireCount: true,
+      requireRows: true,
+    });
+    if (page.rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row))) {
+      throw serviceUnavailable('OpenFEMA returned a malformed dataset record.', { dataset });
+    }
     const url = page.deprecation?.replacementUrl;
     const replacement = url ? this.catalog?.pages.get(pageKey(url)) : undefined;
     if (!replacement || replacement === dataset || !page.deprecation) return page;
@@ -484,7 +509,7 @@ export class OpenFemaService {
         signal: AbortSignal.any([ctx.signal, signal]),
         timeoutMs: Math.min(2000, this.timeoutMs),
         missing: notAtOpenFema,
-        requireCount: true,
+        requireCount: 'coverage',
       },
     );
     return page.count;
@@ -494,16 +519,28 @@ export class OpenFemaService {
    * Resolve a dataset's API version from the catalog, by `webService` path segment or catalog
    * `name`; an unlisted name is `unknown_dataset`.
    */
-  private async resolveVersion(dataset: string, ctx: Context): Promise<number> {
+  private async resolveVersion(
+    dataset: string,
+    ctx: Context,
+    signal: AbortSignal,
+  ): Promise<number> {
     let versions: ReadonlyMap<string, number>;
+    // Stop waiting without cancelling the catalog refresh shared with other callers.
+    const cancelled = Promise.withResolvers<never>();
+    const abort = () => cancelled.reject(signal.reason);
     try {
-      versions = await this.datasetVersions(ctx);
+      signal.throwIfAborted();
+      signal.addEventListener('abort', abort, { once: true });
+      versions = await Promise.race([this.datasetVersions(ctx), cancelled.promise]);
     } catch (error) {
+      ctx.signal.throwIfAborted();
       throw serviceUnavailable(
         `The OpenFEMA dataset catalog could not be read, so the API version for "${dataset}" is unknown.`,
         { reason: 'catalog_unavailable', dataset, ...ctx.recoveryFor('catalog_unavailable') },
         { cause: error },
       );
+    } finally {
+      signal.removeEventListener('abort', abort);
     }
     const version = versions.get(dataset);
     if (version !== undefined) return version;
@@ -580,11 +617,13 @@ export class OpenFemaService {
       missing = notAtOpenFema,
       deadlineMs = this.timeoutMs,
       signal,
+      requireCount = false,
       requireRows = false,
     }: {
       missing?: MissingEndpoint;
       deadlineMs?: number | undefined;
       signal?: AbortSignal | undefined;
+      requireCount?: boolean;
       requireRows?: boolean;
     },
   ): Promise<DatasetPage<T>> {
@@ -597,6 +636,7 @@ export class OpenFemaService {
             timeoutMs: Math.min(this.timeoutMs, remainingMs),
             missing,
             query: queryParts.join('&'),
+            ...(requireCount && { requireCount: 'dataset' }),
             requireRows,
           });
         } catch (error) {
@@ -616,7 +656,29 @@ export class OpenFemaService {
         signal: signal ? AbortSignal.any([ctx.signal, signal]) : ctx.signal,
         deadlineMs: Math.min(this.timeoutMs, deadlineMs),
       },
-    );
+    ).catch((error: unknown) => {
+      if (
+        ctx.signal.aborted ||
+        !(error instanceof McpError) ||
+        error.code !== JsonRpcErrorCode.Timeout
+      )
+        throw error;
+      /**
+       * Exhausted HTTP timeouts expose the retry operation in data and a URL in the message.
+       * Use the tool's guidance even when the HTTP status carries no deadline reason.
+       */
+      const operation = `OpenFEMA ${entity} v${version}`;
+      throw timeout(
+        `The ${operation} read timed out.`,
+        {
+          ...error.data,
+          ...(error.data?.operation !== undefined && { operation }),
+          dataset: entity,
+          ...ctx.recoveryFor('retry_deadline_exceeded'),
+        },
+        { cause: error },
+      );
+    });
   }
 
   /** One HTTP exchange: fetch, classify OpenFEMA error shapes, and parse the envelope. */
@@ -630,14 +692,14 @@ export class OpenFemaService {
       timeoutMs,
       missing,
       query = buildODataQueryParts(opts).join('&'),
-      requireCount = false,
+      requireCount,
       requireRows = false,
     }: {
       signal?: AbortSignal;
       timeoutMs: number;
       missing: MissingEndpoint;
       query?: string;
-      requireCount?: boolean;
+      requireCount?: 'dataset' | 'coverage';
       requireRows?: boolean;
     },
   ): Promise<DatasetPage<T>> {
@@ -706,7 +768,12 @@ export class OpenFemaService {
         !Number.isSafeInteger(envelope.metadata?.count) ||
         (envelope.metadata?.count ?? -1) < 0)
     ) {
-      throw serviceUnavailable('OpenFEMA did not return a usable NFIP coverage count.');
+      throw serviceUnavailable(
+        requireCount === 'dataset'
+          ? `OpenFEMA did not return a usable record count for ${entity}.`
+          : 'OpenFEMA did not return a usable NFIP coverage count.',
+        { dataset: entity, retryable: false },
+      );
     }
     // Data array is keyed by the entity name (e.g. "DisasterDeclarationsSummaries")
     if (requireRows && !Array.isArray(envelope?.[entity])) {

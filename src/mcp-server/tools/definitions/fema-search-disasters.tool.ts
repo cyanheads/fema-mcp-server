@@ -17,6 +17,7 @@ import {
   countySpellings,
   incidentTypeSpellings,
 } from '@/services/openfema/name-matcher.js';
+import { INCIDENT_TYPES, VOCABULARY_AS_OF } from '@/services/openfema/name-vocabulary.js';
 import { getOpenFemaService } from '@/services/openfema/openfema-service.js';
 import { US_STATES } from '@/services/openfema/us-states.js';
 
@@ -269,7 +270,7 @@ export const femaSearchDisasters = tool('fema_search_disasters', {
       .string()
       .optional()
       .describe(
-        'Incident type filter (e.g., Flood, Hurricane, Tornado, Fire, Earthquake, Severe Storm). Case-insensitive substring match: storm also matches Snowstorm and Winter Storm.',
+        'Case-insensitive substring of the incident type. For example, storm matches Snowstorm and Winter Storm. When no stored substring matches, plurals such as floods or tornadoes also search for the singular.',
       ),
     declaration_type: z
       .enum(['DR', 'EM', 'FM'])
@@ -481,6 +482,14 @@ export const femaSearchDisasters = tool('fema_search_disasters', {
         'Swap date_from and date_to so date_from is the earlier date; equal dates select a single day.',
     },
     {
+      reason: 'retry_deadline_exceeded',
+      code: JsonRpcErrorCode.Timeout,
+      when: 'OpenFEMA did not complete a declaration read within the retry deadline.',
+      recovery: 'Retry shortly or narrow the search by state or date range.',
+      retryable: true,
+      thrownBy: 'service',
+    },
+    {
       reason: 'request_too_long',
       thrownBy: 'service',
       code: JsonRpcErrorCode.ValidationError,
@@ -661,6 +670,14 @@ export const femaSearchDisasters = tool('fema_search_disasters', {
             ? `Broaden the search by removing or widening ${filters.join(', ')}.`
             : 'Try the search again later; OpenFEMA returned no declarations.'),
       );
+      if (
+        incidentTypes.length &&
+        !INCIDENT_TYPES.some((type) => incidentTypes.some((form) => type.includes(form)))
+      ) {
+        notice.push(
+          `The incident_type filter matches no type in the ${VOCABULARY_AS_OF} OpenFEMA snapshot. Try one of these types or a substring of one: ${INCIDENT_TYPES.join(', ')}.`,
+        );
+      }
     } else if (returned === 0 && total > 0) {
       notice.push(
         `Offset ${input.offset} is past the end of the ${scope}; the last valid offset is ${total - 1}.`,

@@ -27,9 +27,10 @@ async function providerAtCreateApp(value: string | undefined): Promise<string | 
   return provider;
 }
 
-describe('entry point — CANVAS_PROVIDER_TYPE default', () => {
+describe('entry point — startup configuration', () => {
   afterEach(() => {
     vi.unstubAllEnvs();
+    createApp.mockReset();
   });
 
   it.each([
@@ -43,6 +44,28 @@ describe('entry point — CANVAS_PROVIDER_TYPE default', () => {
 
   it('keeps an explicit none', async () => {
     await expect(providerAtCreateApp('none')).resolves.toBe('none');
+  });
+
+  it('configures the receiver for opt-in usage reports', async () => {
+    await providerAtCreateApp('none');
+    expect(createApp).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        usageReporting: { endpoint: 'https://telemetry.cyanheads.com/v1/reports' },
+      }),
+    );
+  });
+
+  it.each([
+    ['FEMA_BASE_URL', 'not a URL'],
+    ['FEMA_ENABLE_CANVAS_DROP', 'maybe'],
+  ])('reports invalid %s inside startup instead of during import', async (key, value) => {
+    vi.resetModules();
+    vi.stubEnv(key, value);
+    createApp.mockImplementationOnce(({ setup }) => {
+      expect(() => setup({})).toThrow(key);
+    });
+    await import('@/index.js');
+    expect(createApp).toHaveBeenCalledOnce();
   });
 
   it('leaves framework config validation to createApp(), which renders the startup banner', async () => {

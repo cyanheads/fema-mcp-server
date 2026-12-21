@@ -346,6 +346,14 @@ export const femaGetPublicAssistance = tool('fema_get_public_assistance', {
   },
   errors: [
     {
+      reason: 'retry_deadline_exceeded',
+      thrownBy: 'service',
+      code: JsonRpcErrorCode.Timeout,
+      when: 'OpenFEMA did not complete a public assistance read within the retry deadline.',
+      recovery: 'Retry shortly or narrow the search by county or disaster_number.',
+      retryable: true,
+    },
+    {
       reason: 'invalid_state',
       code: JsonRpcErrorCode.ValidationError,
       when: 'The state parameter is not a valid 2-letter US state/territory code.',

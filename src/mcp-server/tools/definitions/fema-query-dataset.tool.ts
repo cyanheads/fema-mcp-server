@@ -5,7 +5,13 @@
  */
 
 import { tool, z } from '@cyanheads/mcp-ts-core';
-import { JsonRpcErrorCode, McpError, timeout } from '@cyanheads/mcp-ts-core/errors';
+import { CanvasIdSchema } from '@cyanheads/mcp-ts-core/canvas';
+import {
+  JsonRpcErrorCode,
+  McpError,
+  serviceUnavailable,
+  timeout,
+} from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline as literal } from '@cyanheads/mcp-ts-core/utils';
 import { renderJson, renderNotice, requiresJson } from '@/mcp-server/tools/literal-markdown.js';
 import { renderTableHeader, renderTableRow } from '@/mcp-server/tools/markdown-table.js';
@@ -15,6 +21,8 @@ import {
   rowCharge,
   rowsWithinBudget,
 } from '@/mcp-server/tools/response-budget.js';
+import { getCanvas } from '@/services/canvas/canvas-accessor.js';
+import { stageDataset } from '@/services/canvas/stage-dataset.js';
 import { getOpenFemaService } from '@/services/openfema/openfema-service.js';
 import type { DatasetDeprecation } from '@/services/openfema/types.js';
 
@@ -67,12 +75,16 @@ export const femaQueryDataset = tool('fema_query_dataset', {
     'FemaWebDeclarationAreas, PublicAssistanceApplicants). ' +
     'Accepts raw OData filter, select, orderby, and pagination parameters. ' +
     'For NfipPolicies, use propertyState (not state) for the state and reportedZipCode for the ZIP code — it has no countyCode; ' +
-    'always include a ZIP filter to avoid timeout. ' +
+    "filter by five-digit county FIPS with startswith(censusGeoid,'37021') (excludes missing GEOIDs). Narrow large reads by date or ZIP. " +
+    'At offset zero with DataCanvas enabled, matches exceeding the inline page can also stage up to 50,000 rows for SQL. ' +
     'The dataset name must match the exact OpenFEMA entity name (case-sensitive, e.g., NfipClaims). ' +
     'Names missing from the catalog return an unknown_dataset error; a listed dataset OpenFEMA does not serve through the API, or a retired version, returns dataset_not_served. ' +
     'A page holds at most 100,000 characters of records; when records remain past it, next_offset is the offset to continue from.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
+    canvas_id: CanvasIdSchema.optional().describe(
+      'Reuse an existing canvas when staging, or omit to create one.',
+    ),
     dataset: z
       .string()
       .min(1)
@@ -112,6 +124,22 @@ export const femaQueryDataset = tool('fema_query_dataset', {
       .describe('Pagination offset (default 0). Pass the previous page’s next_offset to continue.'),
   }),
   output: z.object({
+    canvas_id: CanvasIdSchema.optional().describe(
+      'Canvas holding the staged match, present only on successful staging.',
+    ),
+    canvas_tables: z
+      .array(
+        z
+          .object({
+            dataset: z.string().describe('OpenFEMA dataset in this table.'),
+            table_name: z.string().describe('Table name to use in SQL FROM clauses.'),
+            staged_count: z.number().describe('Number of matching rows staged.'),
+            truncated: z.boolean().describe('True when more than 50,000 records matched.'),
+          })
+          .describe('A staged OpenFEMA dataset table.'),
+      )
+      .optional()
+      .describe('Tables added by this call.'),
     dataset: z.string().describe('The dataset that was queried.'),
     rows: z
       .array(
@@ -153,6 +181,21 @@ export const femaQueryDataset = tool('fema_query_dataset', {
     next_offset: { label: 'Next offset' },
   },
   errors: [
+    {
+      reason: 'retry_deadline_exceeded',
+      code: JsonRpcErrorCode.Timeout,
+      when: 'OpenFEMA did not complete a dataset read within the retry deadline.',
+      recovery: 'Retry shortly or use a more selective filter to narrow the query.',
+      retryable: true,
+      thrownBy: 'service',
+    },
+    {
+      reason: 'canvas_not_found',
+      thrownBy: 'service',
+      code: JsonRpcErrorCode.NotFound,
+      when: 'The canvas supplied for dataset staging is missing or expired.',
+      recovery: 'Omit canvas_id to stage the same match on a fresh canvas.',
+    },
     {
       reason: 'unknown_dataset',
       thrownBy: 'service',
@@ -231,6 +274,7 @@ export const femaQueryDataset = tool('fema_query_dataset', {
   async handler(input, ctx) {
     const svc = getOpenFemaService();
     const deadlineAt = Date.now() + QUERY_BUDGET_MS;
+    const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(QUERY_BUDGET_MS)]);
     const query = {
       ...(input.filter ? { filter: input.filter } : {}),
       ...(input.select ? { select: input.select } : {}),
@@ -246,6 +290,7 @@ export const femaQueryDataset = tool('fema_query_dataset', {
       input.dataset,
       { ...query, top: requested, skip: input.offset },
       ctx,
+      { deadlineMs: QUERY_BUDGET_MS },
     );
     const { count, deprecation } = first;
     const rows = [...first.rows];
@@ -270,7 +315,17 @@ export const femaQueryDataset = tool('fema_query_dataset', {
       );
     }
 
-    // OpenFEMA returns one key set per page, so the first record's keys are every column.
+    if (
+      (rows.length === 0 && input.offset < count) ||
+      rows.length > Math.max(0, count - input.offset)
+    ) {
+      throw serviceUnavailable(
+        `OpenFEMA returned records inconsistent with the count for ${input.dataset}. Retry the query.`,
+        { dataset: input.dataset },
+      );
+    }
+
+    // Sparse pages render as JSON, so charging their JSON size still covers every field.
     const columns = Object.keys(rows[0] ?? {});
     const charge = (row: Record<string, unknown>) => rowCharge(row, renderTableRow(row, columns));
     let used = rows.reduce((n, row) => n + charge(row), 0);
@@ -283,7 +338,13 @@ export const femaQueryDataset = tool('fema_query_dataset', {
     let readFailure: McpError | undefined;
     let lastRead = first.rows.length;
     for (let reads = 1; reads < MAX_READS; reads++) {
-      if (used > RESPONSE_BUDGET_CHARS || lastRead < requested || rows.length >= input.limit) break;
+      if (
+        used > RESPONSE_BUDGET_CHARS ||
+        lastRead < requested ||
+        rows.length >= input.limit ||
+        input.offset + rows.length >= count
+      )
+        break;
       const average = used / rows.length;
       requested = Math.min(
         input.limit - rows.length,
@@ -301,11 +362,21 @@ export const femaQueryDataset = tool('fema_query_dataset', {
           ctx,
           { deadlineMs },
         );
+        if (next.count !== count || next.rows.length > count - input.offset - rows.length) {
+          readFailure = serviceUnavailable('The OpenFEMA match changed while filling the page.');
+          break;
+        }
         rows.push(...next.rows);
         used += next.rows.reduce((n, row) => n + charge(row), 0);
         lastRead = next.rows.length;
       } catch (error) {
-        if (ctx.signal.aborted || !(error instanceof McpError)) throw error;
+        ctx.signal.throwIfAborted();
+        if (signal.aborted) {
+          readFailure = timeout('The page ran out of time before its remaining records were read.');
+          break;
+        }
+        if (!(error instanceof McpError) || error.code === JsonRpcErrorCode.RequestCancelled)
+          throw error;
         readFailure = error;
         break;
       }
@@ -345,6 +416,18 @@ export const femaQueryDataset = tool('fema_query_dataset', {
       }
     }
     if (deprecation) notice.push(deprecationNotice(input.dataset, deprecation, retired));
+    const canvas = getCanvas();
+    const staging =
+      canvas && input.offset === 0 && returned > 0 && returned < count
+        ? await stageDataset(
+            canvas,
+            input.canvas_id,
+            { dataset: input.dataset, ...query, count, firstRows: first.rows, deadlineAt, signal },
+            ctx,
+          )
+        : undefined;
+    ctx.signal.throwIfAborted();
+    if (staging) notice.push(staging.notice);
     if (notice.length > 0) ctx.enrich.notice(notice.join(' '));
 
     ctx.enrich.total(count);
@@ -358,14 +441,30 @@ export const femaQueryDataset = tool('fema_query_dataset', {
     return {
       dataset: input.dataset,
       rows: page,
+      ...staging?.binding,
       total_count: count,
       returned_count: returned,
     };
   },
 
   format: (result) => {
-    if (requiresJson(result)) return [{ type: 'text', text: renderJson(result) }];
+    const firstKeys = Object.keys(result.rows[0] ?? {});
+    if (
+      requiresJson(result) ||
+      result.rows.some(
+        (row) =>
+          Object.keys(row).length !== firstKeys.length ||
+          firstKeys.some((key) => !Object.hasOwn(row, key)),
+      )
+    )
+      return [{ type: 'text', text: renderJson(result) }];
     const lines: string[] = [];
+    if (result.canvas_id) lines.push(`**Canvas ID:** ${literal(result.canvas_id)}`);
+    for (const table of result.canvas_tables ?? []) {
+      lines.push(
+        `**Dataset:** ${literal(table.dataset)} | **Table:** ${literal(table.table_name)} | **Staged rows:** ${table.staged_count} | **Truncated:** ${table.truncated}`,
+      );
+    }
     lines.push(
       `**${result.returned_count} of ${result.total_count} records** from ${literal(result.dataset)}\n`,
     );
@@ -376,8 +475,7 @@ export const femaQueryDataset = tool('fema_query_dataset', {
           : '_This page is empty: the offset is past the end of the matching records._',
       );
     } else {
-      // OpenFEMA returns one key set per page, so the first record's keys are every column.
-      const columns = Object.keys(result.rows[0] ?? {});
+      const columns = firstKeys;
       if (columns.length > 0) {
         lines.push(renderTableHeader(columns));
         for (const row of result.rows) lines.push(renderTableRow(row, columns));

@@ -19,21 +19,22 @@ import { getCanvas } from '@/services/canvas/canvas-accessor.js';
 export const femaDataframeQuery = tool('fema_dataframe_query', {
   title: 'Query FEMA DataCanvas Table',
   description:
-    'Query staged NFIP claims, PA projects, or housing records with read-only SQL. ' +
+    'Pass a read-only statement in sql to query staged OpenFEMA datasets, NFIP claims, PA projects, or housing records. ' +
     'Use GROUP BY, SUM, or COUNT to aggregate staged records ' +
     'without re-fetching from the API. ' +
     'Call fema_dataframe_describe first to get the exact table name and column names needed for valid SQL. ' +
     'Read-only queries can inspect columns with SHOW <table> and fill gaps with range() or generate_series() over constant arguments. DDL, DML, COPY, and file-reading functions are blocked. ' +
     'A response holds at most 100,000 characters of rows; when it holds fewer rows than the query returned, truncated and shown are set and the notice says how to page with OFFSET.',
   annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+  inputAliases: { query: 'sql' },
   input: z.object({
     canvas_id: CanvasIdSchema.describe(
-      'Canvas ID returned by fema_search_nfip, fema_get_public_assistance, or fema_get_housing_assistance.',
+      'Canvas ID returned by fema_query_dataset, fema_search_nfip, fema_get_public_assistance, or fema_get_housing_assistance.',
     ),
-    query: z
+    sql: z
       .string()
       .describe(
-        'SQL SELECT statement to run against the staged table. Use the table name from fema_dataframe_describe. ' +
+        'Read-only SQL statement. Use the table name from fema_dataframe_describe. For integer division or remainder with a possible zero divisor, use TRY(a // b) or TRY(a % b) to return NULL on error. ' +
           'Results are capped at the canvas row limit and at 100,000 characters of rows; append LIMIT/OFFSET, under an ORDER BY, to page through additional rows, or aggregate (GROUP BY, COUNT, SUM) to summarize the full set in one query. ' +
           'Example: "SELECT year_of_loss, COUNT(*) AS claims, SUM(amount_paid_building) AS total_building_paid FROM df_nfip_abc123 GROUP BY year_of_loss ORDER BY year_of_loss"',
       ),
@@ -180,7 +181,7 @@ export const femaDataframeQuery = tool('fema_dataframe_query', {
     }
 
     const instance = await canvas.acquire(input.canvas_id, ctx);
-    const result = await instance.query(input.query, { signal: ctx.signal });
+    const result = await instance.query(input.sql, { signal: ctx.signal });
 
     // Every row of a SQL result carries the same columns, in SELECT order.
     const columns = Object.keys(result.rows[0] ?? {});
