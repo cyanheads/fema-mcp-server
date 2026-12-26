@@ -336,18 +336,18 @@ export function endpoint(entity: string, version: number): string {
 /** Prefix of every catalog request. */
 export const CATALOG_URL = endpoint('OpenFemaDataSets', 1);
 
-type Responder = (url: string) => Response | Promise<Response>;
+type Responder = (url: string, options?: RequestInit) => Response | Promise<Response>;
 
 /**
  * A `fetch` implementation that answers each request from the first route whose URL
  * prefix matches, and rejects anything unrouted.
  */
 export function routeFetch(routes: Array<[prefix: string, respond: Responder]>) {
-  return (input: string | URL | Request): Promise<Response> => {
+  return (input: string | URL | Request, options?: RequestInit): Promise<Response> => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     const route = routes.find(([prefix]) => url.startsWith(prefix));
     if (!route) return Promise.reject(new Error(`unrouted fetch: ${url}`));
-    return Promise.resolve(route[1](url));
+    return Promise.resolve(route[1](url, options));
   };
 }
 

@@ -11,6 +11,7 @@ import {
   JsonRpcErrorCode,
   McpError,
   notFound,
+  requestCancelled,
   serviceUnavailable,
   timeout,
   validationError,
@@ -26,6 +27,7 @@ import {
   type OpenFemaEnvelope,
   type OpenFemaErrorDetail,
   type OpenFemaErrorResponse,
+  type OpenFemaFieldRow,
   type OpenFemaQueryOptions,
   type RawDisasterDeclaration,
   type RawDisasterFunding,
@@ -100,6 +102,9 @@ function requestTooLong(urlLength: number, ctx: Context, cause: McpError): McpEr
  */
 const CATALOG_DATASET = 'OpenFemaDataSets';
 const CATALOG_VERSION = 1;
+const FIELDS_DATASET = 'OpenFemaDataSetFields';
+const FIELDS_VERSION = 1;
+const FIELD_LOOKUP_TIMEOUT_MS = 2000;
 
 /** A data-page URL as a lookup key: OpenFEMA links the same page in different letter cases. */
 const pageKey = (url: string) => url.trim().toLowerCase().replace(/\/+$/, '');
@@ -119,11 +124,16 @@ function buildPageMap(rows: OpenFemaCatalogRow[]): Map<string, string> {
 }
 
 /**
- * Map each catalog entry's `webService` path segment and its catalog `name` — OpenFEMA serves
- * both (`OpenFemaDataSetFields` and `DataSetFields`) — to the highest version the catalog lists.
+ * Index each catalog entry's `webService` path segment and catalog `name` — OpenFEMA serves
+ * both (`OpenFemaDataSetFields` and `DataSetFields`) — to the highest listed version and the
+ * canonical catalog `name` that `OpenFemaDataSetFields` indexes in `openFemaDataSet`.
  */
-function buildVersionMap(rows: OpenFemaCatalogRow[]): Map<string, number> {
+function buildCatalogIndex(rows: OpenFemaCatalogRow[]): {
+  versions: Map<string, number>;
+  catalogNames: Map<string, string>;
+} {
   const versions = new Map<string, number>();
+  const catalogNames = new Map<string, string>();
   for (const { name, version, webService } of rows) {
     if (typeof webService !== 'string' || typeof version !== 'number') continue;
     if (!Number.isInteger(version) || version < 1) continue;
@@ -132,11 +142,15 @@ function buildVersionMap(rows: OpenFemaCatalogRow[]): Map<string, number> {
       .split('/')
       .filter(Boolean)
       .pop();
-    for (const key of [entity, typeof name === 'string' ? name : undefined]) {
-      if (key && version > (versions.get(key) ?? 0)) versions.set(key, version);
+    const canonical = text(name);
+    for (const key of [entity, canonical]) {
+      if (key && version > (versions.get(key) ?? 0)) {
+        versions.set(key, version);
+        if (canonical) catalogNames.set(key, canonical);
+      }
     }
   }
-  return versions;
+  return { versions, catalogNames };
 }
 
 function unknownDataset(dataset: string, ctx: Context, detail: string): McpError {
@@ -177,6 +191,17 @@ const REASON_BY_PARAM: Record<ODataParam, ODataReason> = {
   select: 'invalid_select',
   orderby: 'invalid_orderby',
 };
+const UNKNOWN_FIELD_RECOVERY: Record<ODataParam, string> = {
+  select:
+    'Pick field names from the available fields listed above, separated by single commas (case-sensitive).',
+  filter:
+    "Pick field names from the available fields listed above (case-sensitive), put string values in single quotes (state eq 'TX', not state eq TX), and compare numbers unquoted.",
+  orderby:
+    'Pick a field name from the available fields listed above (case-sensitive), optionally followed by asc or desc (e.g., declarationDate desc).',
+};
+
+/** Marks unknown-field 400s raised in `exchange` without leaking internal metadata onto `error.data`. */
+const unknownFieldErrors = new WeakMap<McpError, ODataParam>();
 
 /** Value ranges of the OData integer types OpenFEMA names in type errors. */
 const INTEGER_RANGES: Record<string, readonly [min: number, max: number]> = {
@@ -258,7 +283,7 @@ function classifyODataError(
   detail: OpenFemaErrorDetail,
   opts: OpenFemaQueryOptions,
   dataset: string,
-): { reason: ODataReason; message: string } {
+): { reason: ODataReason; message: string; unknownFieldClause?: ODataParam } {
   if (NESTING_LIMIT.test(detail.message ?? '')) {
     return {
       reason: 'filter_too_complex',
@@ -301,6 +326,7 @@ function classifyODataError(
     return {
       reason,
       message: `Invalid ${clause}: field "${unknownField}" does not exist in ${dataset}. ${tail}`,
+      unknownFieldClause: clause,
     };
   }
   if (clause === 'filter') {
@@ -349,8 +375,12 @@ export class OpenFemaService {
   private catalog:
     | {
         versions: ReadonlyMap<string, number>;
+        /** Resolved dataset key (`webService` segment, catalog `name`, or alias) → canonical catalog `name`. */
+        catalogNames: ReadonlyMap<string, string>;
         /** Lowercased `dataDictionary` page → catalog name. */
         pages: ReadonlyMap<string, string>;
+        /** Settled non-empty field lists keyed by `${catalogName}:${version}`, cleared on catalog refresh. */
+        fields: Map<string, readonly string[]>;
         expiresAt: number;
       }
     | undefined;
@@ -393,12 +423,32 @@ export class OpenFemaService {
     }
     // The catalog lists itself only as `DataSets`, so its `OpenFemaDataSets` alias is no listed name.
     const missing = dataset === CATALOG_DATASET ? notAtOpenFema : notServed;
-    const page = await this.request<T>(dataset, version, opts, ctx, {
-      missing,
-      deadlineMs: remaining,
-      requireCount: true,
-      requireRows: true,
-    });
+    let page: DatasetPage<T>;
+    try {
+      page = await this.request<T>(dataset, version, opts, ctx, {
+        missing,
+        deadlineMs: remaining,
+        requireCount: true,
+        requireRows: true,
+      });
+    } catch (error) {
+      if (!(error instanceof McpError)) throw error;
+      const unknownClause = unknownFieldErrors.get(error);
+      if (!unknownClause) throw error;
+      const remainingForFields =
+        deadlineMs === undefined ? undefined : deadlineMs - (Date.now() - started);
+      const fields = await this.lookupDatasetFields(dataset, version, ctx, remainingForFields);
+      if (!fields) throw error;
+      throw validationError(
+        `${error.message} Available fields (${fields.length}): ${fields.join(', ')}.`,
+        {
+          ...error.data,
+          availableFields: [...fields],
+          recovery: { hint: UNKNOWN_FIELD_RECOVERY[unknownClause] },
+        },
+        { cause: error.cause },
+      );
+    }
     if (page.rows.some((row) => !row || typeof row !== 'object' || Array.isArray(row))) {
       throw serviceUnavailable('OpenFEMA returned a malformed dataset record.', { dataset });
     }
@@ -580,14 +630,19 @@ export class OpenFemaService {
         ctx,
         { timeoutMs: this.timeoutMs, missing: notAtOpenFema },
       );
-      const versions = buildVersionMap(rows);
+      const { versions, catalogNames } = buildCatalogIndex(rows);
       if (versions.size === 0) {
         throw serviceUnavailable('The OpenFEMA dataset catalog listed no usable datasets.');
       }
       if (!versions.has(CATALOG_DATASET)) versions.set(CATALOG_DATASET, CATALOG_VERSION);
+      if (!catalogNames.has(CATALOG_DATASET)) {
+        catalogNames.set(CATALOG_DATASET, catalogNames.get('DataSets') ?? 'DataSets');
+      }
       this.catalog = {
         versions,
+        catalogNames,
         pages: buildPageMap(rows),
+        fields: new Map(),
         expiresAt: Date.now() + CATALOG_TTL_MS,
       };
       ctx.log.debug('OpenFEMA dataset catalog refreshed', { datasets: versions.size });
@@ -599,6 +654,77 @@ export class OpenFemaService {
         error: error instanceof Error ? error.message : String(error),
       });
       return this.catalog.versions;
+    }
+  }
+
+  /**
+   * Best-effort lookup of a dataset version's field names from `OpenFemaDataSetFields` after an
+   * unknown-field 400. One non-retried exchange capped at 2,000 ms (and any remaining call
+   * deadline), never shared across callers' abort signals; caches only settled non-empty lists
+   * on the current catalog epoch and degrades to `undefined` on any upstream failure while
+   * rethrowing caller cancellation.
+   */
+  private async lookupDatasetFields(
+    dataset: string,
+    version: number,
+    ctx: Context,
+    remainingMs: number | undefined,
+  ): Promise<readonly string[] | undefined> {
+    if (ctx.signal.aborted) {
+      throw requestCancelled('Request cancelled.', undefined, { cause: ctx.signal.reason });
+    }
+    const catalog = this.catalog;
+    const catalogName = catalog?.catalogNames.get(dataset) ?? dataset;
+    const cacheKey = `${catalogName}:${version}`;
+    const cached = catalog?.fields.get(cacheKey);
+    if (cached) return cached;
+
+    const timeoutMs = Math.min(FIELD_LOOKUP_TIMEOUT_MS, this.timeoutMs, remainingMs ?? Infinity);
+    if (timeoutMs <= 1) return undefined;
+
+    try {
+      const { rows } = await this.exchange<OpenFemaFieldRow>(
+        FIELDS_DATASET,
+        FIELDS_VERSION,
+        {
+          filter: `openFemaDataSet eq '${escapeODataString(catalogName)}' and datasetVersion eq ${version}`,
+          select: 'name',
+          top: 1000,
+        },
+        ctx,
+        {
+          signal: ctx.signal,
+          timeoutMs,
+          missing: notAtOpenFema,
+          requireRows: true,
+        },
+      );
+      if (ctx.signal.aborted) {
+        throw requestCancelled('Request cancelled.', undefined, { cause: ctx.signal.reason });
+      }
+      const seen = new Set<string>();
+      for (const row of rows) {
+        if (!row || typeof row !== 'object') continue;
+        const name = text(row.name);
+        if (name) seen.add(name);
+      }
+      if (seen.size === 0) return undefined;
+      const fields = [...seen].sort();
+      if (catalog && this.catalog === catalog) catalog.fields.set(cacheKey, fields);
+      return fields;
+    } catch (error) {
+      if (ctx.signal.aborted) {
+        if (error instanceof McpError && error.code === JsonRpcErrorCode.RequestCancelled) {
+          throw error;
+        }
+        throw requestCancelled('Request cancelled.', undefined, { cause: error });
+      }
+      ctx.log.debug('OpenFEMA field-catalog lookup skipped after error', {
+        dataset: catalogName,
+        apiVersion: version,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
     }
   }
 
@@ -732,8 +858,8 @@ export class OpenFemaService {
         }
         const detail = parsed?.error?.[0];
         if (detail) {
-          const { reason, message } = classifyODataError(detail, opts, entity);
-          throw validationError(
+          const { reason, message, unknownFieldClause } = classifyODataError(detail, opts, entity);
+          const classified = validationError(
             message,
             {
               reason,
@@ -742,6 +868,8 @@ export class OpenFemaService {
             },
             { cause: error },
           );
+          if (unknownFieldClause) unknownFieldErrors.set(classified, unknownFieldClause);
+          throw classified;
         }
       }
       throw error;
