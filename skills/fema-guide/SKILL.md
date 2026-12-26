@@ -4,7 +4,7 @@ description: Gates, identifier sources, and OData syntax for the fema_* tools ov
 license: Apache-2.0
 metadata:
   author: cyanheads
-  version: "1.4"
+  version: "1.5"
 ---
 
 ## Scope
@@ -35,8 +35,8 @@ One storm usually means several declarations: one per state, often an EM before 
 
 ## Gates
 
-- **Check the matched area before totaling.** Declaration, PA and housing searches match substrings. Bare `Harris` also matches Harrison. Check `matched_areas` or each row's county. County, Parish, Borough, Census Area and Municipio work with or without parentheses. A suffix keeps its type. For DR-4339, `Adjuntas (Municipio)` finds housing records, while PA files projects under bare `Adjuntas`. Unknown names retain exact/case fallbacks.
-- **NFIP needs one county code.** Use a whole name within the state. In Maryland, bare `Baltimore` matches two codes. Use `Baltimore County` for `24005` or `Baltimore city` for `24510`. Check `resolved_county_code` against the geography you intend, especially for historical declarations. To specify a code directly, replace `county` with `county_code`. Neither filter can include claims with a missing code.
+- **Check the matched area before totaling.** Declaration, PA and housing searches match substrings, ignoring case, accents, and dash style or spacing (`Mayagüez`, `Doña Ana`, and `Yukon-Koyukuk` all reach the stored OpenFEMA spellings). Bare `Harris` also matches Harrison. Check `matched_areas` or each row's county. County, Parish, Borough, Census Area and Municipio work with or without parentheses. A suffix keeps its type. For DR-4339, `Adjuntas (Municipio)` finds housing records, while PA files projects under bare `Adjuntas`. Unknown names retain exact/case fallbacks.
+- **NFIP needs one county code.** Use a whole name within the state; punctuation, dashes, accents, spacing, and leading `Saint`/`Sainte` vs `St`/`Ste` are ignored, and `St. Croix`, `St. John`, and `St. Thomas` match in `VI` with or without `Island`. In Maryland, bare `Baltimore` matches two codes. Use `Baltimore County` for `24005` or `Baltimore city` for `24510`. Check `resolved_county_code` against the geography you intend, especially for historical declarations. To specify a code directly, replace `county` with `county_code`. Neither filter can include claims with a missing code.
 - **County PA totals leave out `Statewide` projects.** These projects are filed under state agencies. When you report a county figure, say it excludes them.
 - **IA designation does not guarantee housing records.** `ia_declared` combines legacy `iaProgramDeclared` and `ihProgramDeclared` (IHP), including older IA-only declarations. Search rollups cover the whole declaration unless `area_totals_unavailable`; detail and resource flags cover fetched rows, so a false flag with partial coverage cannot establish absence. For a county's designation, read `designated_areas` in `fema_get_disaster` or county-filtered search's `matched_areas`. Housing datasets have their own coverage and recent data can lag.
 - **Use `fema_get_disaster` for headline funding.** Its `funding` block gives IHP approvals, PA obligations, and HMGP obligations. IHP includes housing and other needs. PA can include categories outside A–B and C–G. Cite the relevant load date and retain nulls. For a county or applicant breakdown, aggregate the project or housing table for that filter. Check each table’s staged count and truncation first. If staging is unavailable, follow `next_offset` through the last page.
@@ -60,7 +60,7 @@ One storm usually means several declarations: one per state, often an EM before 
 
 `eq` and `substringof` are case-sensitive, and OpenFEMA has no function that folds case. A wrong-case value returns zero rows rather than an error: `state eq 'tx'` and `substringof('harris', designatedArea)` both match nothing. Take the spelling from a row you've already read.
 
-Field names differ between datasets: `stateAbbreviation` on PA project details, `propertyState` on `NfipPolicies`, a full state name on `PublicAssistanceFundedProjectsSummaries`. Read `DataSetFields` (or one row with limit 1) before you write the filter. Scope `NfipClaims` by state plus `countyCode` or `reportedZipCode`, as `fema_search_nfip` does.
+Field names differ between datasets: `stateAbbreviation` on PA project details, `propertyState` on `NfipPolicies`, a full state name on `PublicAssistanceFundedProjectsSummaries`. Read `DataSetFields` (filtered by `openFemaDataSet` and `datasetVersion`), or one row with limit 1, before you write the filter; if `fema_query_dataset` rejects an unknown field name, the error lists the dataset's valid fields when the field catalog responds. Scope `NfipClaims` by state plus `countyCode` or `reportedZipCode`, as `fema_search_nfip` does.
 
 ## Workflows
 

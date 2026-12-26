@@ -67,12 +67,12 @@ Plugin installs pick up the root `skills/` tree; MCP clients that support the Sk
 
 ### `fema_search_disasters` <sub>tool</sub>
 
-- Filters: `title`, `state`, `incident_type`, `declaration_type` (`DR`/`EM`/`FM`), inclusive `date_from`/`date_to` (`YYYY-MM-DD`), and `county`. `title`, `incident_type`, and `county` are case-insensitive substring matches. A title such as `harvey` also matches unrelated names such as HARVEYTOWN FIRE. Page with `limit` (1–1000, default 50) and `offset`; a page stops at 100,000 characters and `next_offset` says where to resume.
+- Filters: `title`, `state`, `incident_type`, `declaration_type` (`DR`/`EM`/`FM`), inclusive `date_from`/`date_to` (`YYYY-MM-DD`; aliases `declaration_date_from`/`start_date` and `declaration_date_to`/`end_date`), and `county`. `title`, `incident_type`, and `county` are case-insensitive substring matches (`county` also ignores accents and dash style or spacing). A title such as `harvey` also matches unrelated names such as HARVEYTOWN FIRE. Page with `limit` (1–1000, default 50) and `offset`; a page stops at 100,000 characters and `next_offset` says where to resume.
 - Incident searches try literal substrings first. When the snapshot has no literal match, recognized plurals such as `floods` and `tornadoes` also search for the singular. If no rows match and the type is unknown, `notice` lists the snapshot's incident types.
 - Returns one summary per disaster number with `designated_area_count`, program flags, and declaration totals. With `county`, `total_area_rows` and `matched_areas` (FIPS codes and per-area flags) show the matching areas. Errors: `invalid_state`, `invalid_range` (`date_from` after `date_to`), `request_too_long`.
 - Searches the most recent 10,000 designated-area rows. When capped, results are marked `truncated`, totals are lower bounds, and `notice` names the next `date_to`.
 
-County filters across declarations, housing, and PA recognize terminal County, Parish, Borough, Census Area, and Municipio with or without parentheses. `Adjuntas (Municipio)` matches `Adjuntas Municipio`. Use bare `Adjuntas` for PA records filed without a type. Unknown names retain exact/case fallbacks. Bare `harris` still matches Harrison, while a suffixed name retains its type. IA flags combine legacy IA and IHP declarations and do not guarantee housing records.
+County filters across declarations, housing, and PA ignore accents and dash style or spacing (hyphens and en/em dashes, spaced or unspaced), and recognize terminal County, Parish, Borough, Census Area, and Municipio with or without parentheses. `Mayagüez` matches `Mayaguez`, `Yukon-Koyukuk` matches `Yukon–Koyukuk`, and `Adjuntas (Municipio)` matches `Adjuntas Municipio`. Use bare `Adjuntas` for PA records filed without a type. Unknown names retain exact/case fallbacks. Bare `harris` still matches Harrison, while a suffixed name retains its type. IA flags combine legacy IA and IHP declarations and do not guarantee housing records.
 
 ---
 
@@ -86,14 +86,14 @@ County filters across declarations, housing, and PA recognize terminal County, P
 
 ### `fema_get_public_assistance` <sub>tool</sub>
 
-- Requires `disaster_number` or `state`; optional `county` (case-insensitive substring), `limit` (1–10000, default 100), and `offset`. A page stops at 100,000 characters; `next_offset` says where to resume.
+- Requires `disaster_number` or `state`; optional `county` (case-, accent-, and dash-insensitive substring), `limit` (1–10000, default 100), and `offset`. A page stops at 100,000 characters; `next_offset` says where to resume.
 - Returns applicant IDs and available names, project titles, damage categories, obligations, mitigation amounts, county FIPS, process steps, and obligation dates. Errors include `invalid_state`, `missing_filter`, `not_found`, `request_too_long`, and `canvas_not_found`.
 
 ---
 
 ### `fema_get_housing_assistance` <sub>tool</sub>
 
-- Requires `disaster_number`; optional `state`, `county` (case-insensitive substring), `zip_code` (5 digits), `type` (`owners`/`renters`/`both`, default `both`), `limit` (1–10000, default 100), and `offset`. A page stops at 100,000 characters; one `next_offset` continues both owners and renters.
+- Requires `disaster_number`; optional `state`, `county` (case-, accent-, and dash-insensitive substring), `zip_code` (5 digits; alias `zip`), `type` (`owners`/`renters`/`both`, default `both`), `limit` (1–10000, default 100), and `offset`. A page stops at 100,000 characters; one `next_offset` continues both owners and renters.
 - On the first page, both assistance tools stage the match when it exceeds the inline page and DataCanvas is enabled. PA stages one table. Housing stages one table per nonempty selected dataset. Pass an earlier `canvas_id` to keep tables together. Read `canvas_tables` for each dataset’s `table_name`, `staged_count`, and `truncated` flag. Each table holds up to 50,000 records. Check `truncated` before treating a SQL aggregate as the total for the entire match. Inline `next_offset` still works.
 - Returns separate `owners` and `renters` arrays with county/ZIP registrations, approved amounts, and inspection counts, plus `owners_count`/`renters_count`. Owners also carry inspected damage in USD; renters carry damage-degree counts only. Errors include `invalid_state`, `not_found`, `request_too_long`, and `canvas_not_found`.
 
@@ -101,9 +101,9 @@ County filters across declarations, housing, and PA recognize terminal County, P
 
 ### `fema_search_nfip` <sub>tool</sub>
 
-- Requires `state`. Optional filters include `county` or `county_code`, `zip_code`, `year_from`/`year_to`, and exact-case `flood_event` (such as `Hurricane Harvey`). Results come newest loss first. Page with `limit` (1–10000, default 1000) and `offset`.
-- Send a whole county name within the state or a FIPS code (`48201`, or `201` with `TX`). Names ignore case, accents, and spacing. `Harris`, `Harris County`, and `Harris (County)` resolve to `48201` in Texas. A name search returns `resolved_county_code` even on an empty page. Codes come from OpenFEMA declarations and can be historical.
-- If a name matches several codes, `ambiguous_county` lists the choices. In Maryland, specify `Baltimore County` or `Baltimore city`. An unrecognized name or type returns `unknown_county`. Supplying both nonblank filters returns `conflicting_county_filters`.
+- Requires `state`. Optional filters include `county` or `county_code`, `zip_code` (alias `zip`), `year_from`/`year_to`, and exact-case `flood_event` (such as `Hurricane Harvey`). Results come newest loss first. Page with `limit` (1–10000, default 1000) and `offset`.
+- Send a whole county name within the state or a FIPS code (`48201`, or `201` with `TX`). Names ignore case, accents, spacing, periods, apostrophes, dashes, and leading `Saint`/`Sainte` vs `St`/`Ste`. `Harris`, `Harris County`, and `Harris (County)` resolve to `48201` in Texas, and `St. Croix`, `St. John`, and `St. Thomas` match in VI with or without `Island`. A name search returns `resolved_county_code` even on an empty page. Codes come from OpenFEMA declarations and can be historical.
+- If a name matches several codes, `ambiguous_county` lists the choices. In Maryland, specify `Baltimore County` or `Baltimore city`. An unrecognized name or type returns `unknown_county`, listing up to five close matches in that state when a deterministic match exists. Supplying both nonblank filters returns `conflicting_county_filters`.
 - Inline claims stop at 100,000 characters; `next_offset` and `notice` say how to continue. Errors: `invalid_state`, `invalid_county_code` (anything but 1–5 digits, or a short code for FM, MH, or PW), `invalid_range` (`year_from` after `year_to`).
 - County searches check for claims without a county code across the same state, loss-year range, and optional flood event, using one count-only exchange with no retries and a two-second deadline. The response uses the count only if ready with the primary page. Otherwise it says coverage was not checked. These claims cannot be allocated to the selected county or ZIP. Removing the county filter and optionally searching known ZIPs may help. ZIP results might be incomplete or cross county lines.
 - With DataCanvas on (the default), a first-page match over the character budget stages up to 50,000 rows. `canvas_id`, `canvas_table`, and `staged_count` identify the stage, `truncated: true` marks its cap, and `total_count` is the full match. Inspect it with `fema_dataframe_describe`, then query it with `fema_dataframe_query`.
@@ -136,8 +136,8 @@ County filters across declarations, housing, and PA recognize terminal County, P
 
 ### `fema_query_dataset` <sub>tool</sub>
 
-- Pass the case-sensitive OpenFEMA `dataset` name. Optional inputs are OData `filter`, `select`, `orderby`, `limit` (1–10000, default 100), `offset`, `stage`, and `canvas_id`. A page stops at 100,000 characters. Resume at `next_offset` even if staging fails.
-- Returns records and `total_count`. Errors: `canvas_not_found` (expired or missing canvas during staging), `unknown_dataset`, `dataset_not_served`, `catalog_unavailable` (retryable), `invalid_filter`, `invalid_select`, `invalid_orderby`, `invalid_odata_syntax`, `request_too_long` (URL past about 8,900 characters), `filter_too_complex` (nested more than 100 levels).
+- Pass the case-sensitive OpenFEMA `dataset` name. Optional inputs are OData `filter`, `select`, `orderby`, `limit` (1–10000, default 100; alias `top`), `offset`, `stage`, and `canvas_id`. Query `DataSetFields` filtered by `openFemaDataSet` and `datasetVersion` to inspect a dataset's fields and types. A page stops at 100,000 characters. Resume at `next_offset` even if staging fails.
+- Returns records and `total_count`. Errors: `canvas_not_found` (expired or missing canvas during staging), `unknown_dataset`, `dataset_not_served`, `catalog_unavailable` (retryable), `invalid_filter`, `invalid_select`, `invalid_orderby` (unknown-field errors list the dataset's valid fields in the message and `data.availableFields` when the field catalog responds), `invalid_odata_syntax`, `request_too_long` (URL past about 8,900 characters), `filter_too_complex` (nested more than 100 levels).
 - Previews return just the inline page and its metadata. For SQL, pass `stage: true` or an existing `canvas_id`. The ID requests a new table on that canvas even with `stage: false`. With DataCanvas enabled, staging applies to a nonempty page at offset 0 that leaves more rows. Each table holds up to 50,000 matching records. Check `canvas_tables` for `dataset`, `table_name`, `staged_count`, and `truncated` before aggregating. If the server cannot stage the match safely, it explains why in `notice` and keeps the inline page.
 - For a list of values, use `field in ('a','b')` instead of chained `or` comparisons (about 90 allowed).
 - For `NfipPolicies`, use `propertyState` and `reportedZipCode`. Filter by five-digit county FIPS with `startswith(censusGeoid,'37021')`. Records missing a GEOID cannot match. Narrow large queries by date or ZIP. The `countyCode` field belongs to `NfipClaims`.
