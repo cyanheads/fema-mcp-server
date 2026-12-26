@@ -15,6 +15,7 @@ import { renderJson, renderNotice, requiresJson } from '@/mcp-server/tools/liter
 import { renderTableHeader, renderTableRow } from '@/mcp-server/tools/markdown-table.js';
 import { rowCharge, rowsWithinBudget } from '@/mcp-server/tools/response-budget.js';
 import { getCanvas } from '@/services/canvas/canvas-accessor.js';
+import { rethrowWithCanvasRecovery } from '@/services/canvas/canvas-recovery.js';
 
 export const femaDataframeQuery = tool('fema_dataframe_query', {
   title: 'Query FEMA DataCanvas Table',
@@ -103,7 +104,7 @@ export const femaDataframeQuery = tool('fema_dataframe_query', {
       code: JsonRpcErrorCode.NotFound,
       when: 'The canvas_id does not correspond to an active canvas session.',
       recovery:
-        'Re-run the source tool at offset 0 to stage the records again and use its new canvas_id.',
+        'Check the canvas_id or repeat the source call at offset 0 without canvas_id. For fema_query_dataset, pass stage: true. Use the new canvas_id.',
     },
     {
       reason: 'missing_table',
@@ -111,7 +112,7 @@ export const femaDataframeQuery = tool('fema_dataframe_query', {
       code: JsonRpcErrorCode.NotFound,
       when: 'The SELECT names a table that is not staged on this canvas — misspelled, dropped, or expired.',
       recovery:
-        'Call fema_dataframe_describe to list the staged tables, or re-run the source tool at offset 0 to stage the data again.',
+        'Call fema_dataframe_describe to list the staged tables or repeat the source call at offset 0 to stage the data again. For fema_query_dataset, pass stage: true. Use the returned table name.',
     },
     {
       reason: SQL_GATE_REASONS.invalidSql,
@@ -180,8 +181,10 @@ export const femaDataframeQuery = tool('fema_dataframe_query', {
       );
     }
 
-    const instance = await canvas.acquire(input.canvas_id, ctx);
-    const result = await instance.query(input.sql, { signal: ctx.signal });
+    const instance = await canvas.acquire(input.canvas_id, ctx).catch(rethrowWithCanvasRecovery);
+    const result = await instance
+      .query(input.sql, { signal: ctx.signal })
+      .catch(rethrowWithCanvasRecovery);
 
     // Every row of a SQL result carries the same columns, in SELECT order.
     const columns = Object.keys(result.rows[0] ?? {});

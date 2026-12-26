@@ -5,6 +5,7 @@
  * @module tests/tools/fema-query-dataset.tool.test
  */
 
+import type { AnyToolDefinition } from '@cyanheads/mcp-ts-core';
 import { CanvasRegistry, DataCanvas, DuckdbProvider } from '@cyanheads/mcp-ts-core/canvas';
 import type { AppConfig } from '@cyanheads/mcp-ts-core/config';
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
@@ -615,7 +616,8 @@ describe('fema_query_dataset — format', () => {
 describe('fema_query_dataset — DataCanvas (#72)', () => {
   let canvas: DataCanvas;
   const ctx = createMockContext();
-  const query = { dataset: DDS, limit: 1 };
+  const preview = { dataset: DDS, limit: 1 };
+  const query = { ...preview, stage: true };
 
   beforeEach(() => {
     const provider = new DuckdbProvider({
@@ -632,6 +634,98 @@ describe('fema_query_dataset — DataCanvas (#72)', () => {
     await canvas.shutdown(ctx);
   });
 
+  it.each([{}, { stage: false }])(
+    'an existing canvas ID still requests staging (%j)',
+    async (options) => {
+      const instance = await canvas.acquire(undefined, ctx);
+      serveMatch(3, (id) => ({ id }));
+      const result = await runToolContract(femaQueryDataset, {
+        ...preview,
+        ...options,
+        canvas_id: instance.canvasId,
+      });
+      expect(result.structuredContent).toMatchObject({
+        rows: [{ id: 0 }],
+        next_offset: 1,
+        canvas_id: instance.canvasId,
+        canvas_tables: [{ dataset: DDS, staged_count: 3, truncated: false }],
+      });
+      expect(contentText(result)).toContain(instance.canvasId);
+      expect(contentText(result)).toContain('**Staged rows:** 3');
+      expect(contentText(result)).not.toContain('stage: true');
+      expect(await instance.describe()).toHaveLength(1);
+    },
+  );
+
+  it.each([{}, { stage: false }])(
+    'skips the drain and offers SQL for a preview (%j)',
+    async (options) => {
+      serveMatch(60_000, (id) => ({ id }));
+      const result = await runToolContract(femaQueryDataset, { ...preview, ...options });
+      expect(result.structuredContent).toMatchObject({
+        rows: [{ id: 0 }],
+        total_count: 60_000,
+        returned_count: 1,
+        next_offset: 1,
+      });
+      expect(result.structuredContent).not.toHaveProperty('canvas_id');
+      expect(result.structuredContent).not.toHaveProperty('canvas_tables');
+      for (const surface of [page(result).notice, contentText(result)]) {
+        expect(surface).toContain('stage: true');
+        expect(surface).toContain('50,000');
+        expect(surface).toContain('continue with offset 1');
+      }
+      expect(contentText(result)).not.toContain('**Canvas ID:**');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(canvas.countForTenant(ctx)).toBe(0);
+    },
+  );
+
+  it('offers staging on character overflow alongside the deprecation notice', async () => {
+    fetchMock.mockResolvedValueOnce(catalogResponse()).mockResolvedValueOnce(
+      jsonResponse(200, {
+        metadata: {
+          count: 20,
+          entityname: DDS,
+          version: 'v2',
+          DeprecationInformation: {
+            depDate: '2099-01-01T00:00:00.000Z',
+            depApiMessage: 'Data is frozen.',
+          },
+        },
+        [DDS]: Array.from({ length: 20 }, (_, i) => wideRow(i, 10000)),
+      }),
+    );
+    const result = await runToolContract(femaQueryDataset, { dataset: DDS });
+    expect(result.structuredContent).toMatchObject({ next_offset: 9, returned_count: 9 });
+    for (const surface of [page(result).notice, contentText(result)]) {
+      expect(surface).toContain('Data is frozen.');
+      expect(surface).toContain('stage: true');
+    }
+    expect(canvas.countForTenant(ctx)).toBe(0);
+  });
+
+  it('rejects an invalid staging option before reaching OpenFEMA', async () => {
+    const result = await runToolContract<AnyToolDefinition>(femaQueryDataset, {
+      ...preview,
+      stage: 'sometimes',
+    });
+    expect(errorOf(result).data.reason).toBe('invalid_arguments');
+    expect(contentText(result)).toContain('stage');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('does not offer unavailable SQL on an inline-only deployment', async () => {
+    setCanvas(undefined);
+    serveMatch(3);
+    for (const args of [preview, query]) {
+      const result = await runToolContract(femaQueryDataset, args);
+      expect(result.structuredContent).toMatchObject({ next_offset: 1 });
+      expect(result.structuredContent).not.toHaveProperty('canvas_id');
+      expect(contentText(result)).not.toContain('stage: true');
+    }
+  });
+
   it('keeps fitting, later, empty and past-end pages inline without extra reads', async () => {
     for (const [count, offset] of [
       [1, 0],
@@ -640,14 +734,17 @@ describe('fema_query_dataset — DataCanvas (#72)', () => {
       [3, 3],
     ] as const) {
       serveMatch(count);
-      const result = await runToolContract(femaQueryDataset, { ...query, offset });
-      expect(result.structuredContent).toMatchObject({
-        total_count: count,
-        returned_count: offset < count ? 1 : 0,
-      });
-      expect(result.structuredContent).not.toHaveProperty('canvas_id');
+      for (const args of [preview, query, { ...preview, canvas_id: 'Ab_012-xy9' }]) {
+        const result = await runToolContract(femaQueryDataset, { ...args, offset });
+        expect(result.structuredContent).toMatchObject({
+          total_count: count,
+          returned_count: offset < count ? 1 : 0,
+        });
+        expect(result.structuredContent).not.toHaveProperty('canvas_id');
+        expect(contentText(result)).not.toContain('stage: true');
+      }
     }
-    expect(calledUrls(fetchMock).filter((u) => u.startsWith(endpoint(DDS, 2)))).toHaveLength(4);
+    expect(calledUrls(fetchMock).filter((u) => u.startsWith(endpoint(DDS, 2)))).toHaveLength(12);
   });
 
   it.each([50_000, 50_001])(
@@ -873,6 +970,10 @@ describe('fema_query_dataset — DataCanvas (#72)', () => {
       const result = await runToolContract(femaQueryDataset, { ...query, canvas_id });
       expect(errorOf(result).data.reason).toBe(reason);
       expect(contentText(result)).toContain(reason);
+      if (reason === 'canvas_not_found') {
+        expect(errorOf(result).data.recovery?.hint).toContain('stage: true');
+        expect(contentText(result)).toContain('stage: true');
+      }
     }
   });
 

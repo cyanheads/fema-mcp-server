@@ -22,6 +22,7 @@ import {
   rowsWithinBudget,
 } from '@/mcp-server/tools/response-budget.js';
 import { getCanvas } from '@/services/canvas/canvas-accessor.js';
+import { rethrowWithCanvasRecovery } from '@/services/canvas/canvas-recovery.js';
 import { stageDataset } from '@/services/canvas/stage-dataset.js';
 import { getOpenFemaService } from '@/services/openfema/openfema-service.js';
 import type { DatasetDeprecation } from '@/services/openfema/types.js';
@@ -76,15 +77,21 @@ export const femaQueryDataset = tool('fema_query_dataset', {
     'Accepts raw OData filter, select, orderby, and pagination parameters. ' +
     'For NfipPolicies, use propertyState (not state) for the state and reportedZipCode for the ZIP code — it has no countyCode; ' +
     "filter by five-digit county FIPS with startswith(censusGeoid,'37021') (excludes missing GEOIDs). Narrow large reads by date or ZIP. " +
-    'At offset zero with DataCanvas enabled, matches exceeding the inline page can also stage up to 50,000 rows for SQL. ' +
+    'For SQL, pass stage: true or an existing canvas_id. With DataCanvas enabled, a nonempty first page that leaves rows out can stage up to 50,000 matching rows. ' +
     'The dataset name must match the exact OpenFEMA entity name (case-sensitive, e.g., NfipClaims). ' +
     'Names missing from the catalog return an unknown_dataset error; a listed dataset OpenFEMA does not serve through the API, or a retired version, returns dataset_not_served. ' +
     'A page holds at most 100,000 characters of records; when records remain past it, next_offset is the offset to continue from.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
     canvas_id: CanvasIdSchema.optional().describe(
-      'Reuse an existing canvas when staging, or omit to create one.',
+      'Request staging on this existing canvas, even with stage: false. Omit for a fresh canvas with stage: true.',
     ),
+    stage: z
+      .boolean()
+      .default(false)
+      .describe(
+        'Request SQL staging when DataCanvas is enabled and a nonempty page at offset 0 leaves matching rows out. By default, return only the inline page unless canvas_id is supplied.',
+      ),
     dataset: z
       .string()
       .min(1)
@@ -161,7 +168,7 @@ export const femaQueryDataset = tool('fema_query_dataset', {
       .string()
       .optional()
       .describe(
-        'Paging guidance — the offset to continue from and whether limit or the response budget ended the page, filter advice when nothing matches, or the total and last valid offset when offset is at or past the end — plus OpenFEMA’s notice when the dataset version is deprecated.',
+        'Paging guidance — the offset to continue from and whether limit or the response budget ended the page, filter advice when nothing matches, or the total and last valid offset when offset is at or past the end — plus staging guidance and OpenFEMA’s notice when the dataset version is deprecated.',
       ),
     next_offset: z
       .number()
@@ -194,7 +201,8 @@ export const femaQueryDataset = tool('fema_query_dataset', {
       thrownBy: 'service',
       code: JsonRpcErrorCode.NotFound,
       when: 'The canvas supplied for dataset staging is missing or expired.',
-      recovery: 'Omit canvas_id to stage the same match on a fresh canvas.',
+      recovery:
+        'Check the canvas_id or omit it and pass stage: true at offset 0 to stage the same match on a fresh canvas.',
     },
     {
       reason: 'unknown_dataset',
@@ -417,17 +425,23 @@ export const femaQueryDataset = tool('fema_query_dataset', {
     }
     if (deprecation) notice.push(deprecationNotice(input.dataset, deprecation, retired));
     const canvas = getCanvas();
+    const canStage = canvas && input.offset === 0 && returned > 0 && returned < count;
     const staging =
-      canvas && input.offset === 0 && returned > 0 && returned < count
+      canStage && (input.stage || input.canvas_id !== undefined)
         ? await stageDataset(
             canvas,
             input.canvas_id,
             { dataset: input.dataset, ...query, count, firstRows: first.rows, deadlineAt, signal },
             ctx,
-          )
+          ).catch(rethrowWithCanvasRecovery)
         : undefined;
     ctx.signal.throwIfAborted();
     if (staging) notice.push(staging.notice);
+    else if (canStage) {
+      notice.push(
+        'For SQL, repeat this query at offset 0 with stage: true to stage up to 50,000 matching records.',
+      );
+    }
     if (notice.length > 0) ctx.enrich.notice(notice.join(' '));
 
     ctx.enrich.total(count);

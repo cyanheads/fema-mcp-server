@@ -9,6 +9,7 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline as literal } from '@cyanheads/mcp-ts-core/utils';
 import { renderJson, requiresJson } from '@/mcp-server/tools/literal-markdown.js';
 import { getCanvas } from '@/services/canvas/canvas-accessor.js';
+import { rethrowWithCanvasRecovery } from '@/services/canvas/canvas-recovery.js';
 
 export const femaDataframeDescribe = tool('fema_dataframe_describe', {
   title: 'Describe FEMA DataCanvas Tables',
@@ -75,7 +76,7 @@ export const femaDataframeDescribe = tool('fema_dataframe_describe', {
       code: JsonRpcErrorCode.NotFound,
       when: 'The canvas_id does not correspond to an active canvas session.',
       recovery:
-        'Re-run the source tool at offset 0 to stage the records again and use its new canvas_id.',
+        'Check the canvas_id or repeat the source call at offset 0 without canvas_id. For fema_query_dataset, pass stage: true. Use the new canvas_id.',
     },
     {
       reason: 'canvas_unavailable',
@@ -97,8 +98,8 @@ export const femaDataframeDescribe = tool('fema_dataframe_describe', {
       );
     }
 
-    const instance = await canvas.acquire(input.canvas_id, ctx);
-    const tableInfos = await instance.describe();
+    const instance = await canvas.acquire(input.canvas_id, ctx).catch(rethrowWithCanvasRecovery);
+    const tableInfos = await instance.describe().catch(rethrowWithCanvasRecovery);
 
     ctx.log.info('DataCanvas describe complete', {
       canvasId: input.canvas_id,

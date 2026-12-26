@@ -9,6 +9,7 @@ import { CanvasRegistry, DataCanvas, DuckdbProvider } from '@cyanheads/mcp-ts-co
 import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import { createMockContext, runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { femaDataframeDescribe } from '@/mcp-server/tools/definitions/fema-dataframe-describe.tool.js';
 import { femaDataframeQuery } from '@/mcp-server/tools/definitions/fema-dataframe-query.tool.js';
 import { setCanvas } from '@/services/canvas/canvas-accessor.js';
 import { jsonFallback, renderedText } from '../helpers/rendered-markdown.js';
@@ -243,6 +244,20 @@ describe('fema_dataframe_query against a real DuckDB canvas', () => {
         thrownBy: 'service',
       }),
     );
+  });
+
+  it('explains how to restage a generic dataset after a missing canvas or table', async () => {
+    for (const result of [
+      await run('SELECT 1', 'AAAAAAAAAA'),
+      await runToolContract(femaDataframeDescribe, { canvas_id: 'AAAAAAAAAA' }),
+      await run('SELECT * FROM no_such_table'),
+    ]) {
+      const error = (result.structuredContent as { error: ErrorEnvelope }).error;
+      for (const surface of [error.data.recovery?.hint, contentText(result)]) {
+        expect(surface).toContain('fema_query_dataset');
+        expect(surface).toContain('stage: true');
+      }
+    }
   });
 
   it('a refused COPY writes no file', async () => {
