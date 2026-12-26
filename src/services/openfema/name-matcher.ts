@@ -1,6 +1,6 @@
 /**
- * @fileoverview Case-insensitive name matching for OpenFEMA's case-sensitive `substringof`.
- * OpenFEMA has no case-folding filter function, so a caller's name is resolved to the
+ * @fileoverview Case-, accent-, and dash-insensitive name matching for OpenFEMA's literal
+ * `substringof`. OpenFEMA has no folding filter function, so a caller's name is resolved to the
  * exact-case substrings that occur in the stored values (a bundled snapshot), plus fixed
  * lower/UPPER/Title variants for values stored after the snapshot was read. Sending each as
  * an `or`-joined `substringof` keeps substring semantics with no extra request.
@@ -10,14 +10,134 @@
 import { DESIGNATED_AREAS, INCIDENT_TYPES, PA_COUNTIES } from './name-vocabulary.js';
 import { escapeODataString } from './openfema-service.js';
 
-/**
- * Each stored value beside its lowercased form. The generator verifies that lowercasing
- * preserves lengths, so match positions in the lowered form also index the stored value.
- */
-type IndexedVocabulary = readonly (readonly [value: string, lowered: string])[];
+const COMBINING_MARK = /\p{M}/gu;
+const NON_ASCII = /[^\x20-\x7e]/;
 
-const index = (values: readonly string[]): IndexedVocabulary =>
-  values.map((value) => [value, value.toLowerCase()] as const);
+const isDash = (code: number): boolean =>
+  code === 0x2d || // - HYPHEN-MINUS
+  code === 0x2011 || // ‑ NON-BREAKING HYPHEN
+  code === 0x2013 || // – EN DASH
+  code === 0x2014 || // — EM DASH
+  code === 0x2212; // − MINUS SIGN
+
+const isSpace = (code: number): boolean =>
+  code === 0x20 ||
+  (code >= 0x09 && code <= 0x0d) ||
+  (code >= 0xa0 && /\s/.test(String.fromCharCode(code)));
+
+function skipSpaces(text: string, from: number): number {
+  let i = from;
+  while (i < text.length && isSpace(text.charCodeAt(i))) i++;
+  return i;
+}
+
+/**
+ * Collapse dash variants (`-`, `–`, `—`, `‑`, `−`) and any immediately surrounding whitespace
+ * to `-` in a single linear pass — avoiding unanchored `\s*` regex backtracking on whitespace runs.
+ */
+function collapseDashes(text: string): string {
+  let hasDash = false;
+  for (let i = 0; i < text.length; i++) {
+    if (isDash(text.charCodeAt(i))) {
+      hasDash = true;
+      break;
+    }
+  }
+  if (!hasDash) return text;
+  const parts: string[] = [];
+  let segStart = 0;
+  let i = 0;
+  while (i < text.length) {
+    const code = text.charCodeAt(i);
+    const afterSpace = isSpace(code) ? skipSpaces(text, i + 1) : i;
+    if (afterSpace < text.length && isDash(text.charCodeAt(afterSpace))) {
+      if (i > segStart) parts.push(text.slice(segStart, i));
+      parts.push('-');
+      i = skipSpaces(text, afterSpace + 1);
+      segStart = i;
+    } else {
+      i = Math.max(afterSpace, i + 1);
+    }
+  }
+  if (segStart < text.length) parts.push(text.slice(segStart));
+  return parts.join('');
+}
+
+/**
+ * Fold caller input for vocabulary lookup: strip pre-existing combining marks before NFD to
+ * prevent quadratic canonical reordering, strip decomposed diacritics, lowercase, and collapse
+ * dash variants with optional surrounding whitespace to `-`. Returns `''` when stripping
+ * combining marks empties the needle or exposes leading/trailing whitespace (orphaned marks),
+ * so junk inputs keep only fixed case fallbacks instead of matching bare suffixes or spaces.
+ */
+function foldNeedle(input: string): string {
+  const trimmed = input.trim();
+  if (!trimmed) return '';
+  const folded = NON_ASCII.test(trimmed)
+    ? trimmed.replace(COMBINING_MARK, '').normalize('NFD').replace(COMBINING_MARK, '').toLowerCase()
+    : trimmed.toLowerCase();
+  if (!folded || folded !== folded.trim()) return '';
+  return collapseDashes(folded);
+}
+
+/**
+ * Each stored value beside its folded form and per-character UTF-16 `[start, end)` spans back
+ * into `value`, so folded matches over accents or spaced dashes slice exact stored substrings.
+ */
+interface IndexedEntry {
+  readonly ends: readonly number[];
+  readonly folded: string;
+  readonly starts: readonly number[];
+  readonly value: string;
+}
+
+type IndexedVocabulary = readonly IndexedEntry[];
+
+function foldWithSpans(value: string): IndexedEntry {
+  let folded = '';
+  const starts: number[] = [];
+  const ends: number[] = [];
+  let i = 0;
+  while (i < value.length) {
+    const code = value.charCodeAt(i);
+    const afterSpace = isSpace(code) ? skipSpaces(value, i + 1) : i;
+    if (afterSpace < value.length && isDash(value.charCodeAt(afterSpace))) {
+      const start = i;
+      i = skipSpaces(value, afterSpace + 1);
+      folded += '-';
+      starts.push(start);
+      ends.push(i);
+      continue;
+    }
+    if (afterSpace > i) {
+      for (let k = i; k < afterSpace; k++) {
+        folded += value[k];
+        starts.push(k);
+        ends.push(k + 1);
+      }
+      i = afterSpace;
+      continue;
+    }
+    const cp = value.codePointAt(i) as number;
+    const width = cp > 0xffff ? 2 : 1;
+    const char = value.slice(i, i + width);
+    const start = i;
+    i += width;
+    if (char.replace(COMBINING_MARK, '') === '') {
+      if (ends.length > 0) ends[ends.length - 1] = i;
+      continue;
+    }
+    const piece = char.normalize('NFD').replace(COMBINING_MARK, '').toLowerCase();
+    for (let k = 0; k < piece.length; k++) {
+      folded += piece[k];
+      starts.push(start);
+      ends.push(i);
+    }
+  }
+  return { value, folded, starts, ends };
+}
+
+const index = (values: readonly string[]): IndexedVocabulary => values.map(foldWithSpans);
 
 /**
  * Keep spellings from older snapshots without equating renamed areas or their boundaries.
@@ -55,7 +175,7 @@ const INCIDENT_TYPE_VOCABULARY = index(INCIDENT_TYPES);
  * suffixes from arbitrary input would widen fragments like `orms` to `orm`.
  */
 const incidentPlurals = new Map<string, string[]>();
-for (const [, type] of INCIDENT_TYPE_VOCABULARY) {
+for (const { folded: type } of INCIDENT_TYPE_VOCABULARY) {
   for (const word of type.matchAll(/[^ /-]+/g)) {
     for (const term of [word[0], type.slice(word.index)]) {
       if (term.endsWith('s')) continue;
@@ -67,7 +187,7 @@ for (const [, type] of INCIDENT_TYPE_VOCABULARY) {
 }
 // A literal substring always takes precedence, including after a vocabulary refresh.
 for (const plural of incidentPlurals.keys()) {
-  if (INCIDENT_TYPE_VOCABULARY.some(([, type]) => type.includes(plural)))
+  if (INCIDENT_TYPE_VOCABULARY.some(({ folded: type }) => type.includes(plural)))
     incidentPlurals.delete(plural);
 }
 
@@ -87,11 +207,15 @@ function titleCase(lower: string): string {
 
 /** Stored spellings only, for a nonblank trimmed input; synthetic aliases need no fallback. */
 function storedSpellingsIn(input: string, vocabulary: IndexedVocabulary): string[] {
-  const lower = input.toLowerCase();
+  const needle = foldNeedle(input);
+  if (!needle) return [];
   const found = new Set<string>();
-  for (const [value, lowered] of vocabulary) {
-    for (let at = lowered.indexOf(lower); at !== -1; at = lowered.indexOf(lower, at + 1)) {
-      found.add(value.slice(at, at + lower.length));
+  for (const { value, folded, starts, ends } of vocabulary) {
+    if (folded.length < needle.length) continue;
+    for (let at = folded.indexOf(needle); at !== -1; at = folded.indexOf(needle, at + 1)) {
+      const start = starts[at];
+      const end = ends[at + needle.length - 1];
+      if (start !== undefined && end !== undefined) found.add(value.slice(start, end));
     }
   }
   return [...found].sort();
@@ -131,6 +255,7 @@ export function countySpellings(input: string): string[] {
     const plain = ` ${type.toLowerCase()}`;
     if (lower.endsWith(parenthesized) && trimmed.length > parenthesized.length) {
       const name = trimmed.slice(0, -parenthesized.length);
+      if (!foldNeedle(name).trim()) return original;
       const storedType = trimmed.slice(-parenthesized.length + 2, -1);
       return [
         ...new Set([...original, ...storedSpellingsIn(`${name} ${storedType}`, AREA_VOCABULARY)]),
@@ -138,6 +263,7 @@ export function countySpellings(input: string): string[] {
     }
     if (lower.endsWith(plain) && trimmed.length > plain.length) {
       const name = trimmed.slice(0, -plain.length);
+      if (!foldNeedle(name).trim()) return original;
       const storedType = trimmed.slice(-type.length);
       return [
         ...new Set([...original, ...storedSpellingsIn(`${name} (${storedType})`, AREA_VOCABULARY)]),
@@ -150,7 +276,7 @@ export function countySpellings(input: string): string[] {
 /** Prefer literal matches. A known plural also searches for the stored singular spellings. */
 export function incidentTypeSpellings(input: string): string[] {
   const original = spellingsIn(input, INCIDENT_TYPE_VOCABULARY);
-  const singular = incidentPlurals.get(input.trim().toLowerCase());
+  const singular = incidentPlurals.get(foldNeedle(input.trim()));
   if (!singular) return original;
   return [...original, ...singular];
 }
