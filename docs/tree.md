@@ -1,6 +1,6 @@
 # fema-mcp-server - Directory Structure
 
-Generated on: 2026-12-21 01:53:14
+Generated on: 2026-12-26 12:22:05
 
 ```text
 fema-mcp-server/
@@ -31,6 +31,7 @@ fema-mcp-server/
 │   ├── 0.5.x/
 │   ├── 0.6.x/
 │   ├── 0.7.x/
+│   ├── 0.8.x/
 │   └── template.md
 ├── docs/
 │   ├── design.md
@@ -172,9 +173,11 @@ fema-mcp-server/
 │   ├── services/
 │   │   ├── canvas/
 │   │   │   ├── canvas-accessor.ts
+│   │   │   ├── canvas-recovery.ts
 │   │   │   ├── stage-assistance.ts
 │   │   │   └── stage-dataset.ts
 │   │   └── openfema/
+│   │       ├── county-resolver.ts
 │   │       ├── name-matcher.ts
 │   │       ├── name-vocabulary.ts
 │   │       ├── openfema-service.ts
@@ -197,6 +200,7 @@ fema-mcp-server/
 │   ├── services/
 │   │   ├── canvas/
 │   │   │   └── stage-assistance.test.ts
+│   │   ├── county-resolver.test.ts
 │   │   ├── name-matcher.test.ts
 │   │   ├── name-vocabulary-build.test.ts
 │   │   └── openfema-service.test.ts

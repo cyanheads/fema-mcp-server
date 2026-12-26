@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.8.0](changelog/0.8.x/0.8.0.md) — 2026-12-26 · ⚠️ Breaking
+
+NFIP claims can be searched by county name. OpenFEMA dataset previews now stage records for SQL only on request.
+
 ## [0.7.0](changelog/0.7.x/0.7.0.md) — 2026-12-20 · ⚠️ Breaking
 
 Stage OpenFEMA datasets for SQL from the first page and search disaster declarations with plural incident names.
