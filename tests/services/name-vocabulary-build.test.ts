@@ -14,6 +14,13 @@ vi.mock('node:child_process', () => ({ spawnSync: vi.fn(() => ({ status: 0 })) }
 
 const DDS = 'DisasterDeclarationsSummaries';
 const PA = 'PublicAssistanceFundedProjectsDetails';
+const harris = {
+  state: 'TX',
+  fipsStateCode: '48',
+  fipsCountyCode: '201',
+  designatedArea: 'Harris (County)',
+  incidentType: 'Flood',
+};
 const response = (entity: string, rows: unknown[], count = rows.length) =>
   Response.json({
     metadata: { count },
@@ -46,6 +53,20 @@ async function finish(pending: Promise<void>) {
 }
 
 describe('vocabulary build', () => {
+  it.each([
+    { state: 'XX' },
+    { fipsStateCode: '4' },
+    { fipsStateCode: '22' },
+    { fipsCountyCode: 201 },
+    { fipsCountyCode: null },
+    { designatedArea: '' },
+  ])('rejects invalid declaration geography %j before publishing', async (invalid) => {
+    const fetchMock = vi.fn(async () => response(DDS, [harris, { ...harris, ...invalid }]));
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await finish(buildNameVocabulary(output))).toBeInstanceOf(Error);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(readFileSync(output, 'utf8')).toBe('good snapshot');
+  });
   it.each(['I/O', 'backoff'])(
     'stops stalled %s at the source deadline without publishing or retrying',
     async (phase) => {
@@ -87,9 +108,7 @@ describe('vocabulary build', () => {
       'fetch',
       vi.fn((url: string) =>
         Promise.resolve(
-          url.includes(DDS)
-            ? response(DDS, [{ designatedArea: 'Harris', incidentType: 'Flood' }])
-            : response(PA, [{ county: 'Harris' }]),
+          url.includes(DDS) ? response(DDS, [harris]) : response(PA, [{ county: 'Harris' }]),
         ),
       ),
     );
@@ -109,7 +128,12 @@ describe('vocabulary build', () => {
         const parsed = new URL(url);
         if (parsed.pathname.endsWith(DDS))
           return Promise.resolve(
-            response(DDS, [{ designatedArea: 'Harris (County)', incidentType: 'Flood' }]),
+            response(DDS, [
+              harris,
+              harris,
+              { ...harris, designatedArea: 'Ward 9 (Police Jury Ward)' },
+              { ...harris, designatedArea: 'Example County', fipsCountyCode: '000' },
+            ]),
           );
         return Promise.resolve(
           response(PA, [
@@ -122,6 +146,10 @@ describe('vocabulary build', () => {
     expect(await finish(buildNameVocabulary(output))).toBeUndefined();
     const source = readFileSync(output, 'utf8');
     expect(source).toContain('PA_COUNTIES');
+    expect(source.match(/^\["TX".+$/gm)).toEqual(['["TX","48201","Harris","County"]']);
+    expect(new URL(urls[0] ?? '').searchParams.get('$select')).toBe(
+      'designatedArea,incidentType,state,fipsStateCode,fipsCountyCode',
+    );
     expect(source).toContain('LaSalle Parish');
     expect(source).toContain('Chugach REAA');
     expect(source).toContain('10,001 nonnull-county PublicAssistanceFundedProjectsDetails');
@@ -149,10 +177,7 @@ describe('vocabulary build', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((url: string) => {
-        if (url.includes(DDS))
-          return Promise.resolve(
-            response(DDS, [{ designatedArea: 'Harris', incidentType: 'Flood' }]),
-          );
+        if (url.includes(DDS)) return Promise.resolve(response(DDS, [harris]));
         calls++;
         if (failure === 'http400') return Promise.resolve(new Response('bad', { status: 400 }));
         if (failure === 'http501')
@@ -187,10 +212,7 @@ describe('vocabulary build', () => {
     async (failure) => {
       let calls = 0;
       const fetchMock = vi.fn((url: string) => {
-        if (url.includes(DDS))
-          return Promise.resolve(
-            response(DDS, [{ designatedArea: 'Harris', incidentType: 'Flood' }]),
-          );
+        if (url.includes(DDS)) return Promise.resolve(response(DDS, [harris]));
         calls++;
         if (calls === 1)
           return failure === 'transport'

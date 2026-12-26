@@ -538,6 +538,37 @@ describe('fema_search_nfip — county_code forms and the year range (#45)', () =
     return error.message;
   }
 
+  it('rejects conflicting and unresolved names before I/O with actionable recovery', async () => {
+    await rejected({ county: 'Harris', county_code: '201' }, 'conflicting_county_filters');
+    await rejected({ county: 'Harris Parish' }, 'unknown_county');
+    const message = await rejected({ state: 'MD', county: 'Baltimore' }, 'ambiguous_county');
+    expect(message).toContain('Baltimore County (24005)');
+    expect(message).toContain('Baltimore city (24510)');
+  });
+  it('ignores a blank county name without changing numeric forms or adding resolution metadata', async () => {
+    expect(await filterSent({ county: '  ', county_code: '201' })).toBe(
+      "state eq 'TX' and countyCode eq '48201'",
+    );
+    fetchMock.mockClear();
+    expect(await filterSent({ county: '  ' })).toBe("state eq 'TX'");
+  });
+  it.each([
+    [0, 0],
+    [2, 4],
+  ])(
+    'reports the resolved code on an empty page with %i matches at offset %i',
+    async (count, offset) => {
+      fetchMock.mockImplementation(nfipMatch(count));
+      const result = await search({ county: 'Harris (County)', county_code: ' ', offset });
+      expect(result.structuredContent).toMatchObject({
+        total_count: count,
+        claims: [],
+        resolved_county_code: '48201',
+      });
+      expect(text(result)).toContain('48201');
+      if (!count) expect(out(result).notice).toContain('widening county.');
+    },
+  );
   it.each([
     ['TX', '201', '48201'],
     ['TX', 201, '48201'],
@@ -1194,44 +1225,55 @@ describe('fema_search_nfip — canvas enabled, match overflows the preview', () 
     20_000,
   );
 
-  it(`stages ${MAX_CANVAS_ROWS} rows of a larger match and reports the upstream total_count`, async () => {
-    const c = useCanvas();
-    const primary = nfipMatch(93_589);
-    fetchMock.mockImplementation(async (url: string) => {
-      if (param(url, 'select') === 'countyCode')
-        return envelopeResponse('NfipClaims', [{ countyCode: null }], 7, 'v3');
-      await new Promise((resolve) => setTimeout(resolve, 5));
-      return primary(url);
-    });
-    const result = await search({ county_code: '201', year_from: 2017, year_to: 2017, limit: 5 });
-    const o = out(result);
-    expect(o).toMatchObject({
-      spilled: true,
-      truncated: true,
-      total_count: 93_589,
-      staged_count: MAX_CANVAS_ROWS,
-      returned_count: 5,
-    });
-    expect(o.notice).toContain(
-      `holds the first ${MAX_CANVAS_ROWS} of the 93589 matching claims: the 50,000-row canvas cap was reached.`,
-    );
-    expect(text(result)).toContain(
-      `the table holds ${MAX_CANVAS_ROWS} of the 93589 matching claims`,
-    );
-    expect(o.notice).toContain('7 claims in TX (2017–2017)');
-    expect(renderedText(text(result))).toContain(o.notice);
-    // Pages stop at the cap: nothing past row 50,000 is requested.
-    expect(
-      calledUrls(fetchMock)
-        .filter((u) => param(u, 'select') !== 'countyCode')
-        .map((u) => Number(param(u, 'skip'))),
-    ).toEqual(range(0, 10).map((p) => p * 5000));
-    expect(calledUrls(fetchMock).filter((u) => param(u, 'select') === 'countyCode')).toHaveLength(
-      1,
-    );
-    const [table] = await (await c.acquire(o.canvas_id, tenant())).describe();
-    expect(table?.rowCount).toBe(MAX_CANVAS_ROWS);
-  }, 60_000);
+  it.each([{ county_code: '201' }, { county: 'Harris' }])(
+    `stages ${MAX_CANVAS_ROWS} rows of a larger match and reports the upstream total_count for %j`,
+    async (filter) => {
+      const c = useCanvas();
+      const primary = nfipMatch(93_589);
+      fetchMock.mockImplementation(async (url: string) => {
+        if (param(url, 'select') === 'countyCode')
+          return envelopeResponse('NfipClaims', [{ countyCode: null }], 7, 'v3');
+        // Finish the parallel coverage read before the first claims page resolves.
+        if (!Number(param(url, 'skip')))
+          await new Promise<void>((resolve) => setImmediate(resolve));
+        return primary(url);
+      });
+      const result = await search({ ...filter, year_from: 2017, year_to: 2017, limit: 5 });
+      const o = out(result);
+      if (filter.county) {
+        expect(result.structuredContent).toMatchObject({ resolved_county_code: '48201' });
+        expect(text(result)).toContain('Resolved county code');
+        expect(o.notice).toContain('Remove county to include them');
+      }
+      expect(o).toMatchObject({
+        spilled: true,
+        truncated: true,
+        total_count: 93_589,
+        staged_count: MAX_CANVAS_ROWS,
+        returned_count: 5,
+      });
+      expect(o.notice).toContain(
+        `holds the first ${MAX_CANVAS_ROWS} of the 93589 matching claims: the 50,000-row canvas cap was reached.`,
+      );
+      expect(text(result)).toContain(
+        `the table holds ${MAX_CANVAS_ROWS} of the 93589 matching claims`,
+      );
+      expect(o.notice).toContain('7 claims in TX (2017–2017)');
+      expect(renderedText(text(result))).toContain(o.notice);
+      // Pages stop at the cap: nothing past row 50,000 is requested.
+      expect(
+        calledUrls(fetchMock)
+          .filter((u) => param(u, 'select') !== 'countyCode')
+          .map((u) => Number(param(u, 'skip'))),
+      ).toEqual(range(0, 10).map((p) => p * 5000));
+      expect(calledUrls(fetchMock).filter((u) => param(u, 'select') === 'countyCode')).toHaveLength(
+        1,
+      );
+      const [table] = await (await c.acquire(o.canvas_id, tenant())).describe();
+      expect(table?.rowCount).toBe(MAX_CANVAS_ROWS);
+    },
+    60_000,
+  );
 });
 
 describe('fema_search_nfip — notice matrix', () => {

@@ -20,9 +20,10 @@ import {
   requiresJson,
 } from '@/mcp-server/tools/literal-markdown.js';
 import { getCanvas } from '@/services/canvas/canvas-accessor.js';
+import { resolveCounty } from '@/services/openfema/county-resolver.js';
 import { escapeODataString, getOpenFemaService } from '@/services/openfema/openfema-service.js';
 import type { RawNfipClaim } from '@/services/openfema/types.js';
-import { US_STATES } from '@/services/openfema/us-states.js';
+import { STATE_FIPS, US_STATES } from '@/services/openfema/us-states.js';
 
 /** Inline budget in characters of canvas-row JSON (~25k tokens) — the measure `spillover()` applies. */
 const PREVIEW_CHARS = 100_000;
@@ -40,70 +41,6 @@ const NFIP_SELECT =
   'state,countyCode,reportedZipCode,dateOfLoss,yearOfLoss,amountPaidOnBuildingClaim,amountPaidOnContentsClaim,buildingDamageAmount,contentsDamageAmount,ratedFloodZone,causeOfDamage,occupancyType,floodEvent';
 /** A total order: `id` breaks date ties, so offset pages neither repeat nor skip a claim. */
 const NFIP_ORDERBY = 'dateOfLoss desc,id';
-
-/**
- * US state abbreviation → 2-digit FIPS code.
- * Used to normalize a 3-digit county code to the full 5-digit state+county FIPS.
- * Source: ANSI INCITS 38:2009 (formerly FIPS 5-2).
- */
-const STATE_FIPS: Record<string, string> = {
-  AL: '01',
-  AK: '02',
-  AZ: '04',
-  AR: '05',
-  CA: '06',
-  CO: '08',
-  CT: '09',
-  DE: '10',
-  DC: '11',
-  FL: '12',
-  GA: '13',
-  HI: '15',
-  ID: '16',
-  IL: '17',
-  IN: '18',
-  IA: '19',
-  KS: '20',
-  KY: '21',
-  LA: '22',
-  ME: '23',
-  MD: '24',
-  MA: '25',
-  MI: '26',
-  MN: '27',
-  MS: '28',
-  MO: '29',
-  MT: '30',
-  NE: '31',
-  NV: '32',
-  NH: '33',
-  NJ: '34',
-  NM: '35',
-  NY: '36',
-  NC: '37',
-  ND: '38',
-  OH: '39',
-  OK: '40',
-  OR: '41',
-  PA: '42',
-  RI: '44',
-  SC: '45',
-  SD: '46',
-  TN: '47',
-  TX: '48',
-  UT: '49',
-  VT: '50',
-  VA: '51',
-  WA: '53',
-  WV: '54',
-  WI: '55',
-  WY: '56',
-  AS: '60',
-  GU: '66',
-  MP: '69',
-  PR: '72',
-  VI: '78',
-};
 
 /** State FIPS code → abbreviation, to name the state a 5-digit county code belongs to. */
 const STATE_BY_FIPS = new Map(Object.entries(STATE_FIPS).map(([state, fips]) => [fips, state]));
@@ -282,7 +219,7 @@ const MAX_BUDGET_ROWS = Math.floor(
 export const femaSearchNfip = tool('fema_search_nfip', {
   title: 'Search NFIP Flood Insurance Claims',
   description:
-    'Search National Flood Insurance Program (NFIP) claims data by state, county, ZIP code, year range, and exact flood event name. ' +
+    'Search National Flood Insurance Program (NFIP) claims data by state, county name or FIPS code, ZIP code, year range, and exact flood event name. ' +
     'Returns the matching claim count and claim records — amounts paid on building and contents, damage estimates, flood zones, cause and occupancy codes, and loss dates — newest loss first. ' +
     'state is required — the full NFIP dataset is 2.7 million rows; unfiltered access is prohibited. ' +
     'Page the inline claims with limit and offset; a page holds at most 100,000 characters of claims, and while claims remain past it, next_offset is the offset to continue from. ' +
@@ -297,6 +234,12 @@ export const femaSearchNfip = tool('fema_search_nfip', {
       .toUpperCase()
       .describe(
         'Two-letter US state code (required). NFIP dataset is 2.7M rows — state filter is mandatory.',
+      ),
+    county: z
+      .string()
+      .optional()
+      .describe(
+        'Whole county or county-equivalent name within state, ignoring case, accents and spacing. Include the type to distinguish Baltimore County from Baltimore city. Harris, Harris County and Harris (County) are equivalent in TX. Uses OpenFEMA declaration codes, including historical ones. Omit county_code when using a name.',
       ),
     county_code: z
       .string()
@@ -467,6 +410,12 @@ export const femaSearchNfip = tool('fema_search_nfip', {
       ),
   }),
   enrichment: {
+    resolved_county_code: z
+      .string()
+      .optional()
+      .describe(
+        'Five-digit OpenFEMA declaration code used for the county name, even when no claims match. Absent for numeric filters.',
+      ),
     notice: z
       .string()
       .optional()
@@ -481,6 +430,7 @@ export const femaSearchNfip = tool('fema_search_nfip', {
       ),
   },
   enrichmentTrailer: {
+    resolved_county_code: { label: 'Resolved county code' },
     notice: { render: renderNotice },
     next_offset: { label: 'Next offset' },
   },
@@ -500,6 +450,27 @@ export const femaSearchNfip = tool('fema_search_nfip', {
       when: 'The state parameter is not a valid 2-letter US state/territory code.',
       recovery:
         'Provide a valid 2-letter US state code such as TX, CA, FL, or PR. Check the full list at FEMA.gov.',
+    },
+    {
+      reason: 'conflicting_county_filters',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'Both county and county_code are nonblank.',
+      recovery:
+        'Send either county by name or county_code by FIPS, leaving the other blank or omitted.',
+    },
+    {
+      reason: 'unknown_county',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The county name or type does not match a county-level designation in the selected state.',
+      recovery:
+        'Check state and the full county name, or replace county with a five-digit county_code.',
+    },
+    {
+      reason: 'ambiguous_county',
+      code: JsonRpcErrorCode.ValidationError,
+      when: 'The county name matches several codes in the selected state.',
+      recovery:
+        'Include the county type or replace county with one of the listed county_code values.',
     },
     {
       reason: 'invalid_county_code',
@@ -536,8 +507,32 @@ export const femaSearchNfip = tool('fema_search_nfip', {
      * 5-digit one that lost its leading zero (a numeric 01001 arrives as "1001").
      */
     const countyInput = input.county_code?.trim() ?? '';
+    const countyName = input.county?.trim();
+    const countyField = countyName ? 'county' : 'county_code';
     let countyCode: string | undefined;
-    if (countyInput) {
+    if (countyName) {
+      if (countyInput)
+        throw ctx.fail(
+          'conflicting_county_filters',
+          'Only one of county and county_code can be specified.',
+        );
+      const matches = resolveCounty(input.state, countyName);
+      const [match] = matches;
+      if (!match)
+        throw ctx.fail(
+          'unknown_county',
+          `No matching county-level name in the OpenFEMA declaration snapshot for ${input.state}.`,
+        );
+      if (matches.length > 1) {
+        const choices = matches.map(({ name, code }) => `${name} (${code})`).join(', ');
+        throw ctx.fail(
+          'ambiguous_county',
+          `Multiple county codes match in ${input.state}: ${choices}.`,
+        );
+      }
+      countyCode = match.code;
+      ctx.enrich({ resolved_county_code: countyCode });
+    } else if (countyInput) {
       if (!/^\d{1,5}$/.test(countyInput)) {
         throw ctx.fail(
           'invalid_county_code',
@@ -637,15 +632,15 @@ export const femaSearchNfip = tool('fema_search_nfip', {
       !countyCode || coverageCount === 0
         ? ''
         : coverageCount === undefined
-          ? `Missing-county coverage for ${coverageScope} was not checked; claims without countyCode cannot match county_code.`
-          : `${coverageCount.toLocaleString('en-US')} claims in ${coverageScope} have no countyCode and cannot match county_code. This ${eventFilter ? 'state/year/event' : 'state/year'} count does not identify their county or ZIP. Remove county_code to include them, optionally searching known ZIPs; ZIP results are not guaranteed complete or equivalent to the county.`;
+          ? `Missing-county coverage for ${coverageScope} was not checked; claims without countyCode cannot match ${countyField}.`
+          : `${coverageCount.toLocaleString('en-US')} claims in ${coverageScope} have no countyCode and cannot match ${countyField}. This ${eventFilter ? 'state/year/event' : 'state/year'} count does not identify their county or ZIP. Remove ${countyField} to include them, optionally searching known ZIPs; ZIP results are not guaranteed complete or equivalent to the county.`;
     const notice = (message: string) =>
       ctx.enrich.notice([message, coverage].filter(Boolean).join(' '));
     const total = first.count;
     if (total === 0) {
       const mismatch = countyCode && stateMismatchHint(countyCode, input.state);
       const filters = [
-        countyCode && 'county_code',
+        countyCode && countyField,
         input.zip_code?.trim() && 'zip_code',
         (input.year_from != null || input.year_to != null) && 'year range',
       ].filter(Boolean);
@@ -761,7 +756,7 @@ export const femaSearchNfip = tool('fema_search_nfip', {
     const where = `table "${handle.tableName}" (canvas_id "${instance.canvasId}")`;
     notice(
       (truncated
-        ? `Canvas ${where} holds the first ${staged} of the ${total} matching claims: the 50,000-row canvas cap was reached. Narrow county_code, zip_code, or the year range to stage the whole match. `
+        ? `Canvas ${where} holds the first ${staged} of the ${total} matching claims: the 50,000-row canvas cap was reached. Narrow ${countyField}, zip_code, or the year range to stage the whole match. `
         : `Staged ${staged} matching claims on canvas ${where}. `) +
         'List its columns with fema_dataframe_describe, then run SQL on it with fema_dataframe_query. ' +
         `The first ${claims.length} of them are inline here; read the rest from the canvas table.`,

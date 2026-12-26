@@ -18,21 +18,52 @@ import { spawnSync } from 'node:child_process';
 import { renameSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import process from 'node:process';
+import { z } from 'zod';
+import { STATE_FIPS, US_STATES } from '../src/services/openfema/us-states.js';
 
 const ENDPOINT = 'https://www.fema.gov/api/open/v2/DisasterDeclarationsSummaries';
 const PA_ENDPOINT = 'https://www.fema.gov/api/open/v2/PublicAssistanceFundedProjectsDetails';
 const OUTPUT = resolve('src/services/openfema/name-vocabulary.ts');
 
-interface Row {
-  county?: string;
-  designatedArea?: string;
-  incidentType?: string;
+const declaration = z
+  .object({
+    designatedArea: z.string().regex(/\S/),
+    incidentType: z.string().regex(/\S/),
+    state: z.string().refine((value) => US_STATES.has(value)),
+    fipsStateCode: z.string().regex(/^\d{2}$/),
+    fipsCountyCode: z.string().regex(/^\d{3}$/),
+  })
+  .refine(
+    ({ state, fipsStateCode }) =>
+      STATE_FIPS[state] === undefined || STATE_FIPS[state] === fipsStateCode,
+    'Declaration state and FIPS prefix disagree.',
+  );
+
+/**
+ * Subcounty designations carry their enclosing county's code. Match stored type markers
+ * case-sensitively: MO Kansas City is not an independent city, and FM Pingelap
+ * (Municipality) shares Pohnpei's code. Bedford was independent until July 2013.
+ */
+function countyEntry(row: z.infer<typeof declaration>): string | undefined {
+  const { state, designatedArea: area, fipsCountyCode } = row;
+  if (fipsCountyCode === '000') return;
+  const code = row.fipsStateCode + fipsCountyCode;
+  const entry = (name: string, type: string) => JSON.stringify([state, code, name, type]);
+  if (state === 'VA' && area === 'Bedford' && code === '51515') return entry(area, 'city');
+  if (state === 'NV' && area === 'Carson City') return entry('Carson', 'City');
+  if (state === 'AS' && area.endsWith(' District')) return entry(area.slice(0, -9), 'District');
+  const match =
+    / (City and Borough|County|Parish|Borough|Census Area|Municipio|Municipality|city|\(County-equivalent\)|\(County\))$/.exec(
+      area,
+    );
+  if (match) return entry(area.slice(0, match.index), match[0].slice(1).replace(/[()]/g, ''));
+  return undefined;
 }
 
 interface Page {
-  DisasterDeclarationsSummaries?: Row[];
+  DisasterDeclarationsSummaries?: unknown[];
   metadata?: { count?: number };
-  PublicAssistanceFundedProjectsDetails?: Row[];
+  PublicAssistanceFundedProjectsDetails?: unknown[];
 }
 
 /** Pace source reads and retries without sleeping past their deadline. */
@@ -97,9 +128,15 @@ export async function buildNameVocabulary(output = OUTPUT): Promise<void> {
   const areas = new Set<string>();
   const incidentTypes = new Set<string>();
   const counties = new Set<string>();
+  const countyEntries = new Set<string>();
   const counts: number[] = [];
   for (const [endpoint, select, orderby, entity] of [
-    [ENDPOINT, 'designatedArea,incidentType', 'id', 'DisasterDeclarationsSummaries'],
+    [
+      ENDPOINT,
+      'designatedArea,incidentType,state,fipsStateCode,fipsCountyCode',
+      'id',
+      'DisasterDeclarationsSummaries',
+    ],
     [PA_ENDPOINT, 'county', '', 'PublicAssistanceFundedProjectsDetails'],
   ] as const) {
     signal.throwIfAborted();
@@ -122,14 +159,16 @@ export async function buildNameVocabulary(output = OUTPUT): Promise<void> {
     }
     for (const row of rows) {
       if (!row || typeof row !== 'object') throw new Error(`Invalid ${entity} row.`);
-      for (const [value, target] of [
-        [row.designatedArea, areas],
-        [row.incidentType, incidentTypes],
-        [row.county, counties],
-      ] as const) {
-        if (value === undefined || value === null) continue;
-        if (typeof value !== 'string') throw new Error(`Invalid ${entity} name field.`);
-        if (value.trim()) target.add(value);
+      if (entity === 'DisasterDeclarationsSummaries') {
+        const parsed = declaration.parse(row);
+        areas.add(parsed.designatedArea);
+        incidentTypes.add(parsed.incidentType);
+        const entry = countyEntry(parsed);
+        if (entry) countyEntries.add(entry);
+      } else {
+        if (!('county' in row) || typeof row.county !== 'string')
+          throw new Error(`Invalid ${entity} name field.`);
+        if (row.county.trim()) counties.add(row.county);
       }
     }
     console.log(
@@ -137,7 +176,7 @@ export async function buildNameVocabulary(output = OUTPUT): Promise<void> {
     );
     counts.push(rows.length);
   }
-  if (!areas.size || !incidentTypes.size || !counties.size)
+  if (!areas.size || !incidentTypes.size || !counties.size || !countyEntries.size)
     throw new Error('A vocabulary source contained no names; refusing to replace the snapshot.');
 
   /**
@@ -184,6 +223,11 @@ ${list(areas)}
 /** Every distinct nonblank PA \`county\` value (${counties.size}). */
 export const PA_COUNTIES: readonly string[] = [
 ${list(counties)}
+];
+
+/** County-level declaration areas only, including historical codes. */
+export const COUNTY_CODES: readonly (readonly [state: string, code: string, name: string, type: string])[] = [
+${sorted(countyEntries).join(',\n')}
 ];
 `,
     );

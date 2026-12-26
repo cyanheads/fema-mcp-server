@@ -68,59 +68,69 @@ afterEach(() => {
 });
 
 describe('fema_search_nfip — NfipClaims v3, canvas disabled', () => {
-  it('matches an exact event on the requested page and includes it in the ZIP-independent coverage count', async () => {
-    const filters: Array<string | null> = [];
-    fetchMock.mockImplementation(
-      routeFetch([
-        [
-          NFIP_V3,
-          (url) => {
-            const params = new URL(url).searchParams;
-            filters.push(params.get('$filter'));
-            return params.get('$select') === 'countyCode'
-              ? envelopeResponse(
-                  'NfipClaims',
-                  [],
-                  params.get('$filter')?.includes('floodEvent eq') ? 17 : 99,
-                  'v3',
-                )
-              : envelopeResponse(
-                  'NfipClaims',
-                  [{ ...v3Claim(0), floodEvent: "O'Brien Flood" }],
-                  3,
-                  'v3',
-                );
-          },
-        ],
-      ]),
-    );
-    const result = await runToolContract(femaSearchNfip, {
-      state: 'TX',
-      county_code: '201',
-      zip_code: '77008',
-      year_from: 2017,
-      flood_event: "O'Brien Flood",
-      offset: 1,
-      limit: 1,
-    });
-    expect(result.structuredContent).toMatchObject({
-      claims: [{ flood_event: "O'Brien Flood" }],
-      next_offset: 2,
-    });
-    const text = renderedText(
-      (result.content as Array<{ text?: string }>).map((b) => b.text ?? '').join('\n'),
-    ).join('\n');
-    expect(text).toContain("Event: O'Brien Flood");
-    expect(result.structuredContent).toMatchObject({
-      notice: expect.stringContaining('17 claims'),
-    });
-    expect(text).toContain('17 claims');
-    expect(text).toContain('does not identify their county or ZIP');
-    expect(filters).toEqual([
-      "state eq 'TX' and countyCode eq '48201' and reportedZipCode eq '77008' and yearOfLoss ge 2017 and floodEvent eq 'O''Brien Flood'",
-      "state eq 'TX' and countyCode eq null and yearOfLoss ge 2017 and floodEvent eq 'O''Brien Flood'",
-    ]);
-  });
+  it.each([{ county_code: '201' }, { county: 'hArRiS County' }])(
+    'matches %j with an exact event and includes the event in the ZIP-independent coverage count',
+    async (filter) => {
+      const filters: Array<string | null> = [];
+      fetchMock.mockImplementation(
+        routeFetch([
+          [
+            NFIP_V3,
+            (url) => {
+              const params = new URL(url).searchParams;
+              filters.push(params.get('$filter'));
+              return params.get('$select') === 'countyCode'
+                ? envelopeResponse(
+                    'NfipClaims',
+                    [],
+                    params.get('$filter')?.includes('floodEvent eq') ? 17 : 99,
+                    'v3',
+                  )
+                : envelopeResponse(
+                    'NfipClaims',
+                    [{ ...v3Claim(0), floodEvent: "O'Brien Flood" }],
+                    3,
+                    'v3',
+                  );
+            },
+          ],
+        ]),
+      );
+      const result = await runToolContract(femaSearchNfip, {
+        state: 'TX',
+        ...filter,
+        zip_code: '77008',
+        year_from: 2017,
+        flood_event: "O'Brien Flood",
+        offset: 1,
+        limit: 1,
+      });
+      expect(result.structuredContent).toMatchObject({
+        claims: [{ flood_event: "O'Brien Flood" }],
+        next_offset: 2,
+      });
+      const text = renderedText(
+        (result.content as Array<{ text?: string }>).map((b) => b.text ?? '').join('\n'),
+      ).join('\n');
+      expect(text).toContain("Event: O'Brien Flood");
+      if (filter.county) {
+        expect(result.structuredContent).toMatchObject({ resolved_county_code: '48201' });
+        expect(text).toContain('Resolved county code');
+        expect(text).toContain('Remove county to include them');
+      } else {
+        expect(result.structuredContent).not.toHaveProperty('resolved_county_code');
+      }
+      expect(result.structuredContent).toMatchObject({
+        notice: expect.stringContaining('17 claims'),
+      });
+      expect(text).toContain('17 claims');
+      expect(text).toContain('does not identify their county or ZIP');
+      expect(filters).toEqual([
+        "state eq 'TX' and countyCode eq '48201' and reportedZipCode eq '77008' and yearOfLoss ge 2017 and floodEvent eq 'O''Brien Flood'",
+        "state eq 'TX' and countyCode eq null and yearOfLoss ge 2017 and floodEvent eq 'O''Brien Flood'",
+      ]);
+    },
+  );
 
   it('explains exact spelling and how to discover events with and without a canvas', async () => {
     fetchMock.mockImplementation(
