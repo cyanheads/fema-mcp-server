@@ -1426,3 +1426,207 @@ describe('fema_query_dataset — retired and deprecated dataset versions (#51)',
     );
   });
 });
+
+describe('fema_query_dataset — unknown-field schema listing (#81)', () => {
+  const FIELDS_URL = endpoint('OpenFemaDataSetFields', 1);
+  const DDS_FIELDS = ['declarationDate', 'disasterNumber', 'state'];
+  const fieldsEnvelope = (names: string[]) =>
+    envelopeResponse(
+      'OpenFemaDataSetFields',
+      names.map((name) => ({ name })),
+      names.length,
+      'v1',
+    );
+
+  it('documents DataSetFields with openFemaDataSet and datasetVersion in tool description', () => {
+    expect(femaQueryDataset.description).toContain('DataSetFields');
+    expect(femaQueryDataset.description).toContain('openFemaDataSet');
+    expect(femaQueryDataset.description).toContain('datasetVersion');
+  });
+
+  it.each([
+    [
+      'select',
+      { select: 'disasterNumber,bogusField' },
+      ERROR_BODIES.selectUnknownField,
+      'invalid_select',
+      'OF_OQP_003',
+    ],
+    [
+      'filter',
+      { filter: 'bogusField eq 1' },
+      ERROR_BODIES.filterUnknownField,
+      'invalid_filter',
+      'OF_OQP_002',
+    ],
+    [
+      'unquoted filter string',
+      { filter: 'state eq TX' },
+      ERROR_BODIES.filterUnquotedString,
+      'invalid_filter',
+      'OF_OQP_002',
+    ],
+    [
+      'orderby',
+      { orderby: 'bogusField desc' },
+      ERROR_BODIES.orderbyUnknownField,
+      'invalid_orderby',
+      'OF_OQP_001',
+    ],
+  ] as const)(
+    'lists available fields on both surfaces for unknown %s field and reuses the cache',
+    async (_label, input, body, reason, code) => {
+      fetchMock.mockImplementation(
+        routeFetch([
+          [CATALOG_URL, () => catalogResponse()],
+          [endpoint(DDS, 2), () => jsonResponse(400, body)],
+          [FIELDS_URL, () => fieldsEnvelope(['state', 'disasterNumber', 'declarationDate'])],
+        ]),
+      );
+
+      const result = await runToolContract(femaQueryDataset, { dataset: DDS, ...input, limit: 1 });
+      expect(result.isError).toBe(true);
+      const error = errorOf(result) as ErrorEnvelope & { data: { availableFields?: string[] } };
+      const text = contentText(result);
+      expect(error.code).toBe(JsonRpcErrorCode.ValidationError);
+      expect(error.data.reason).toBe(reason);
+      expect(error.data.code).toBe(code);
+      expect(error.data.availableFields).toEqual(DDS_FIELDS);
+      for (const surface of [error.message, text]) {
+        expect(surface).toContain(`Available fields (3): ${DDS_FIELDS.join(', ')}.`);
+      }
+      expect(error.data.recovery?.hint).toContain('available fields listed above');
+      expect(text).toContain(error.data.recovery?.hint ?? '');
+      expect(text).not.toContain('limit 1');
+      if (reason === 'invalid_filter') {
+        expect(error.data.recovery?.hint).toContain("state eq 'TX', not state eq TX");
+      }
+
+      // Repeat call on the same dataset uses the cached fields (0 extra OpenFemaDataSetFields calls).
+      const repeat = await runToolContract(femaQueryDataset, { dataset: DDS, ...input, limit: 1 });
+      const repeatError = errorOf(repeat) as ErrorEnvelope & {
+        data: { availableFields?: string[] };
+      };
+      expect(repeatError.data.availableFields).toEqual(DDS_FIELDS);
+      expect(calledUrls(fetchMock).filter((u) => u.startsWith(FIELDS_URL))).toHaveLength(1);
+    },
+  );
+
+  it('maps OpenFemaDataSets alias to DataSets v1 on both surfaces', async () => {
+    fetchMock.mockImplementation(
+      routeFetch([
+        [
+          `${endpoint('OpenFemaDataSets', 1)}%24inlinecount=allpages&%24select=bogusField`,
+          () => jsonResponse(400, ERROR_BODIES.selectUnknownField),
+        ],
+        [
+          FIELDS_URL,
+          (url) => {
+            expect(new URL(url).searchParams.get('$filter')).toBe(
+              "openFemaDataSet eq 'DataSets' and datasetVersion eq 1",
+            );
+            return fieldsEnvelope(['title', 'name', 'identifier']);
+          },
+        ],
+        [CATALOG_URL, () => catalogResponse()],
+      ]),
+    );
+    const result = await runToolContract(femaQueryDataset, {
+      dataset: 'OpenFemaDataSets',
+      select: 'bogusField',
+      limit: 1,
+    });
+    const error = errorOf(result) as ErrorEnvelope & { data: { availableFields?: string[] } };
+    expect(error.data.availableFields).toEqual(['identifier', 'name', 'title']);
+    expect(contentText(result)).toContain('Available fields (3): identifier, name, title.');
+  });
+
+  it('preserves Markdown-active field names literally on both surfaces', async () => {
+    const weird = ['*star*', '<b>tag</b>', 'plain'];
+    fetchMock.mockImplementation(
+      routeFetch([
+        [CATALOG_URL, () => catalogResponse()],
+        [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
+        [FIELDS_URL, () => fieldsEnvelope(weird)],
+      ]),
+    );
+    const result = await runToolContract(femaQueryDataset, {
+      dataset: DDS,
+      select: 'bogusField',
+      limit: 1,
+    });
+    const error = errorOf(result) as ErrorEnvelope & { data: { availableFields?: string[] } };
+    expect(error.data.availableFields).toEqual([...weird].sort());
+    const rendered = renderedText(contentText(result)).join('\n');
+    for (const name of weird) expect(rendered).toContain(name);
+  });
+
+  it('degrades to static contract recovery when field-catalog lookup fails', async () => {
+    fetchMock.mockImplementation(
+      routeFetch([
+        [CATALOG_URL, () => catalogResponse()],
+        [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
+        [FIELDS_URL, () => new Response('down', { status: 500 })],
+      ]),
+    );
+    const result = await runToolContract(femaQueryDataset, {
+      dataset: DDS,
+      select: 'bogusField',
+      limit: 1,
+    });
+    const error = errorOf(result) as ErrorEnvelope & { data: { availableFields?: string[] } };
+    expect(error.data).not.toHaveProperty('availableFields');
+    expect(error.data.recovery?.hint).toBe(recovery('invalid_select'));
+    expect(contentText(result)).toContain(recovery('invalid_select'));
+  });
+
+  it('triggers zero OpenFemaDataSetFields requests on non-unknown-field 400s', async () => {
+    fetchMock.mockImplementation(
+      routeFetch([
+        [CATALOG_URL, () => catalogResponse()],
+        [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.filterFyDeclaredOverflow)],
+        [FIELDS_URL, () => fieldsEnvelope(DDS_FIELDS)],
+      ]),
+    );
+    const result = await runToolContract(femaQueryDataset, {
+      dataset: DDS,
+      filter: 'fyDeclared eq 40000',
+      limit: 1,
+    });
+    const error = errorOf(result) as ErrorEnvelope & { data: { availableFields?: string[] } };
+    expect(error.data.reason).toBe('invalid_filter');
+    expect(error.data).not.toHaveProperty('availableFields');
+    expect(calledUrls(fetchMock).filter((u) => u.startsWith(FIELDS_URL))).toHaveLength(0);
+  });
+
+  it('surfaces caller cancellation during field lookup as RequestCancelled', async () => {
+    const controller = new AbortController();
+    fetchMock.mockImplementation(
+      routeFetch([
+        [CATALOG_URL, () => catalogResponse()],
+        [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
+        [
+          FIELDS_URL,
+          (_url, options) =>
+            new Promise((_resolve, reject) => {
+              options?.signal?.addEventListener('abort', () => reject(options.signal?.reason), {
+                once: true,
+              });
+            }),
+        ],
+      ]),
+    );
+
+    const pending = runToolContract(
+      femaQueryDataset,
+      { dataset: DDS, select: 'bogusField', limit: 1 },
+      { context: { signal: controller.signal } },
+    );
+    await vi.waitFor(() =>
+      expect(calledUrls(fetchMock).filter((u) => u.startsWith(FIELDS_URL))).toHaveLength(1),
+    );
+    controller.abort();
+    const result = await pending;
+    expect(errorOf(result).code).toBe(JsonRpcErrorCode.RequestCancelled);
+  });
+});

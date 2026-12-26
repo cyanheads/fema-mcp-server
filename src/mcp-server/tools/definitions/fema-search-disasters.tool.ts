@@ -253,6 +253,12 @@ export const femaSearchDisasters = tool('fema_search_disasters', {
     'A search reads the most recent 10,000 designated-area rows; when more match, it returns the declarations dated after the day that window ends, sets truncated, and its notice names the date_to that continues with older declarations. ' +
     'A page holds at most 100,000 characters of declarations; when declarations remain past it, next_offset is the offset to continue from.',
   annotations: { readOnlyHint: true, openWorldHint: true },
+  inputAliases: {
+    declaration_date_from: 'date_from',
+    start_date: 'date_from',
+    declaration_date_to: 'date_to',
+    end_date: 'date_to',
+  },
   input: z.object({
     title: z
       .string()
@@ -300,7 +306,7 @@ export const femaSearchDisasters = tool('fema_search_disasters', {
       .string()
       .optional()
       .describe(
-        'Filter by designated area / county name (e.g., Harris, Harris County, Harris (County)). Case-insensitive substring match: bare harris also matches Harrison. Recognized terminal County, Parish, Borough, Census Area, and Municipio forms match with or without parentheses. Selects declarations by matching areas; declaration counts and flags still describe the whole declaration, and matched_areas lists the matching areas.',
+        'Filter by designated area / county name (e.g., Harris, Harris County, Harris (County), Mayagüez). Case-insensitive substring match that ignores accents and dash style or spacing (hyphens and en/em dashes): bare harris also matches Harrison. Recognized terminal County, Parish, Borough, Census Area, and Municipio forms match with or without parentheses. Selects declarations by matching areas; declaration counts and flags still describe the whole declaration, and matched_areas lists the matching areas.',
       ),
     limit: z
       .number()

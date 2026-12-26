@@ -1076,6 +1076,25 @@ describe('femaGetHousingAssistance — county and zip_code filters (#47)', () =>
     const housing = femaGetHousingAssistance.errors?.find((e) => e.reason === 'request_too_long');
     expect(housing).toMatchObject({ code: pa?.code, recovery: pa?.recovery, thrownBy: 'service' });
   });
+
+  it.each([
+    [4339, 'Mayagüez', 'Mayaguez'],
+    [1659, 'Doña Ana', 'Dona Ana'],
+  ])(
+    'folds accents in disaster %i county %j to include %j in both datasets (#79)',
+    async (disaster_number, county, stored) => {
+      expect(await filterSent({ disaster_number, county })).toContain(
+        `substringof('${stored}', county)`,
+      );
+    },
+  );
+
+  it('describes county as ignoring accents and dashes (#79)', () => {
+    const d = femaGetHousingAssistance.input.shape.county.description ?? '';
+    expect(d).toMatch(/case-insensitive substring/i);
+    expect(d).toMatch(/accent/i);
+    expect(d).toMatch(/dash/i);
+  });
 });
 
 describe('femaGetHousingAssistance — inspection fields (#47)', () => {

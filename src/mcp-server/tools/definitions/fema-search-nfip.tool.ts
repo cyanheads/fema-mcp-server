@@ -20,7 +20,7 @@ import {
   requiresJson,
 } from '@/mcp-server/tools/literal-markdown.js';
 import { getCanvas } from '@/services/canvas/canvas-accessor.js';
-import { resolveCounty } from '@/services/openfema/county-resolver.js';
+import { resolveCounty, suggestCounties } from '@/services/openfema/county-resolver.js';
 import { escapeODataString, getOpenFemaService } from '@/services/openfema/openfema-service.js';
 import type { RawNfipClaim } from '@/services/openfema/types.js';
 import { STATE_FIPS, US_STATES } from '@/services/openfema/us-states.js';
@@ -227,6 +227,7 @@ export const femaSearchNfip = tool('fema_search_nfip', {
     'a call at offset 0 stages the match (up to 50,000 claims) on a canvas: inspect the staged table with fema_dataframe_describe, ' +
     'then aggregate it with SQL via fema_dataframe_query.',
   annotations: { readOnlyHint: true, openWorldHint: true },
+  inputAliases: { zip: 'zip_code' },
   input: z.object({
     state: z
       .string()
@@ -239,7 +240,7 @@ export const femaSearchNfip = tool('fema_search_nfip', {
       .string()
       .optional()
       .describe(
-        'Whole county or county-equivalent name within state, ignoring case, accents and spacing. Include the type to distinguish Baltimore County from Baltimore city. Harris, Harris County and Harris (County) are equivalent in TX. Uses OpenFEMA declaration codes, including historical ones. Omit county_code when using a name.',
+        'Whole county or county-equivalent name within state, ignoring case, accents, spacing, periods, apostrophes, dashes, and leading Saint/Sainte vs St/Ste. Include the type to distinguish Baltimore County from Baltimore city. Harris, Harris County and Harris (County) are equivalent in TX, and St. Croix, St. John, and St. Thomas match in VI with or without Island. Uses OpenFEMA declaration codes, including historical ones. Omit county_code when using a name.',
       ),
     county_code: z
       .string()
@@ -518,11 +519,17 @@ export const femaSearchNfip = tool('fema_search_nfip', {
         );
       const matches = resolveCounty(input.state, countyName);
       const [match] = matches;
-      if (!match)
+      if (!match) {
+        const suggestions = suggestCounties(input.state, countyName);
+        const closeMatches =
+          suggestions.length > 0
+            ? ` Close matches: ${suggestions.map(({ name, code }) => `${name} (${code})`).join(', ')}.`
+            : '';
         throw ctx.fail(
           'unknown_county',
-          `No matching county-level name in the OpenFEMA declaration snapshot for ${input.state}.`,
+          `No matching county-level name in the OpenFEMA declaration snapshot for ${input.state}.${closeMatches}`,
         );
+      }
       if (matches.length > 1) {
         const choices = matches.map(({ name, code }) => `${name} (${code})`).join(', ');
         throw ctx.fail(

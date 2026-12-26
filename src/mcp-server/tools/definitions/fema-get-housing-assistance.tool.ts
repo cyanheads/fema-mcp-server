@@ -183,6 +183,7 @@ export const femaGetHousingAssistance = tool('fema_get_housing_assistance', {
     'When either dataset exceeds the first inline page and DataCanvas is enabled, stage each nonempty queried dataset for SQL in fema_dataframe_query. ' +
     'Use disaster_number from fema_search_disasters.',
   annotations: { readOnlyHint: true, openWorldHint: true },
+  inputAliases: { zip: 'zip_code' },
   input: z.object({
     disaster_number: z
       .number()
@@ -201,7 +202,7 @@ export const femaGetHousingAssistance = tool('fema_get_housing_assistance', {
       .string()
       .optional()
       .describe(
-        'Filter by county name (e.g., Harris, Harris County, Harris (County)). Case-insensitive substring match: bare harris also matches Harrison. Recognized terminal County, Parish, Borough, Census Area, and Municipio forms match with or without parentheses, retaining the county name and type.',
+        'Filter by county name (e.g., Harris, Harris County, Harris (County), Mayagüez). Case-insensitive substring match that ignores accents and dash style or spacing (hyphens and en/em dashes): bare harris also matches Harrison. Recognized terminal County, Parish, Borough, Census Area, and Municipio forms match with or without parentheses, retaining the county name and type.',
       ),
     zip_code: z
       .union([

@@ -71,17 +71,9 @@ function retiredHint({ replacementDataset, replacementUrl }: DatasetDeprecation)
 export const femaQueryDataset = tool('fema_query_dataset', {
   title: 'Query Any OpenFEMA Dataset',
   description:
-    'Generic OData query against any dataset in the OpenFEMA dataset catalog — the escape hatch for datasets the ' +
-    'convenience tools do not cover (e.g., NfipPolicies, IndividualAssistanceHousingRegistrantsLargeDisasters, ' +
-    'FemaWebDeclarationAreas, PublicAssistanceApplicants). ' +
-    'Accepts raw OData filter, select, orderby, and pagination parameters. ' +
-    'For NfipPolicies, use propertyState (not state) for the state and reportedZipCode for the ZIP code — it has no countyCode; ' +
-    "filter by five-digit county FIPS with startswith(censusGeoid,'37021') (excludes missing GEOIDs). Narrow large reads by date or ZIP. " +
-    'For SQL, pass stage: true or an existing canvas_id. With DataCanvas enabled, a nonempty first page that leaves rows out can stage up to 50,000 matching rows. ' +
-    'The dataset name must match the exact OpenFEMA entity name (case-sensitive, e.g., NfipClaims). ' +
-    'Names missing from the catalog return an unknown_dataset error; a listed dataset OpenFEMA does not serve through the API, or a retired version, returns dataset_not_served. ' +
-    'A page holds at most 100,000 characters of records; when records remain past it, next_offset is the offset to continue from.',
+    'Generic OData query against any dataset in the OpenFEMA dataset catalog — the escape hatch for datasets the convenience tools do not cover (e.g., NfipPolicies, IndividualAssistanceHousingRegistrantsLargeDisasters, FemaWebDeclarationAreas, PublicAssistanceApplicants). Accepts raw OData filter, select, orderby, and pagination parameters. For NfipPolicies, use propertyState (not state) for the state and reportedZipCode for the ZIP code — it has no countyCode; filter by five-digit county FIPS with startswith(censusGeoid,\'37021\') (excludes missing GEOIDs). Narrow large reads by date or ZIP. For SQL, pass stage: true or an existing canvas_id. With DataCanvas enabled, a nonempty first page that leaves rows out can stage up to 50,000 matching rows. The dataset name must match the exact OpenFEMA entity name (case-sensitive, e.g., NfipClaims). To list a dataset\'s field names and types, query dataset DataSetFields filtered by openFemaDataSet and datasetVersion (e.g., {"dataset":"DataSetFields","filter":"openFemaDataSet eq \'NfipClaims\' and datasetVersion eq 3"}). Names missing from the catalog return an unknown_dataset error; a listed dataset OpenFEMA does not serve through the API, or a retired version, returns dataset_not_served. A page holds at most 100,000 characters of records; when records remain past it, next_offset is the offset to continue from.',
   annotations: { readOnlyHint: true, openWorldHint: true },
+  inputAliases: { top: 'limit' },
   input: z.object({
     canvas_id: CanvasIdSchema.optional().describe(
       'Request staging on this existing canvas, even with stage: false. Omit for a fresh canvas with stage: true.',

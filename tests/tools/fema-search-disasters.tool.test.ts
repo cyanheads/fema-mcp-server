@@ -883,7 +883,22 @@ describe('femaSearchDisasters — case-insensitive name filters (#41)', () => {
     for (const field of ['incident_type', 'county']) {
       expect(schema.properties[field]?.description).toMatch(/case-insensitive substring/i);
     }
+    expect(schema.properties.county?.description).toMatch(/accent/i);
+    expect(schema.properties.county?.description).toMatch(/dash/i);
   });
+
+  it.each([
+    ['PR', 'Mayagüez', 'Mayaguez'],
+    ['NM', 'Doña Ana', 'Dona Ana'],
+    ['AK', 'Prince of Wales – Hyder Census Area', 'Prince of Wales-Hyder (Census Area)'],
+  ])(
+    'folds accents and dashes in %s county %j to include %j (#79)',
+    async (state, county, stored) => {
+      expect(await filterSent({ state, county })).toContain(
+        `substringof('${stored}', designatedArea)`,
+      );
+    },
+  );
 });
 
 describe('femaSearchDisasters — county area totals under one deadline (#42)', () => {

@@ -540,10 +540,98 @@ describe('fema_search_nfip — county_code forms and the year range (#45)', () =
 
   it('rejects conflicting and unresolved names before I/O with actionable recovery', async () => {
     await rejected({ county: 'Harris', county_code: '201' }, 'conflicting_county_filters');
-    await rejected({ county: 'Harris Parish' }, 'unknown_county');
+    const parishMessage = await rejected({ county: 'Harris Parish' }, 'unknown_county');
+    expect(parishMessage).toContain('Close matches: Harris County (48201).');
     const message = await rejected({ state: 'MD', county: 'Baltimore' }, 'ambiguous_county');
     expect(message).toContain('Baltimore County (24005)');
     expect(message).toContain('Baltimore city (24510)');
+  });
+
+  it.each([
+    ['VI', 'St. Croix', '78010'],
+    ['LA', 'St Tammany Parish', '22103'],
+    ['MD', 'Prince Georges County', '24033'],
+    ['FL', 'Saint Johns County', '12109'],
+  ])(
+    'resolves %s county %j to %s with resolved_county_code and year/event filters (#80)',
+    async (state, county, code) => {
+      fetchMock.mockImplementation(nfipMatch(2));
+      const result = await search({
+        state,
+        county,
+        year_from: 2017,
+        year_to: 2020,
+        flood_event: 'Hurricane Maria',
+      });
+      expect(result.isError).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        total_count: 2,
+        returned_count: 2,
+        resolved_county_code: code,
+      });
+      expect(text(result)).toContain(`**Resolved county code:** \`${code}\``);
+      expect(param(calledUrls(fetchMock)[0] ?? '', 'filter')).toBe(
+        `state eq '${state}' and countyCode eq '${code}' and yearOfLoss ge 2017 and yearOfLoss le 2020 and floodEvent eq 'Hurricane Maria'`,
+      );
+    },
+  );
+
+  it('caps close-match suggestions at 5 in unknown_county (#80)', async () => {
+    const message = await rejected({ state: 'TX', county: 'Marison' }, 'unknown_county');
+    const match = /Close matches: ([^.]+)\./.exec(message);
+    expect(match).not.toBeNull();
+    expect((match?.[1] ?? '').split(', ')).toHaveLength(5);
+    expect(message).toContain('Madison County (48313)');
+    expect(message).toContain('Marion County (48315)');
+  });
+
+  it.each([
+    ['TX', 'Harris Parish', ['Harris County (48201)']],
+    ['TX', 'Harri', ['Harris County (48201)', 'Harrison County (48203)']],
+    ['VI', 'St. Croix County', ['St. Croix Island County-equivalent (78010)']],
+    ['LA', 'St Tamany Parish', ['St. Tammany Parish (22103)']],
+  ])(
+    'includes deterministic close matches on unknown_county for %s %j (#80)',
+    async (state, county, expected) => {
+      const result = await search({ state, county });
+      expect(result.isError).toBe(true);
+      const error = errorOf(result);
+      expect(error.data.reason).toBe('unknown_county');
+      expect(error.message).toContain('Close matches:');
+      for (const suggestion of expected) {
+        expect(error.message).toContain(suggestion);
+        expect(text(result)).toContain(suggestion);
+      }
+      const declared = femaSearchNfip.errors?.find((e) => e.reason === 'unknown_county');
+      expect(error.data.recovery.hint).toBe(declared?.recovery);
+      expect(text(result)).toContain(declared?.recovery ?? '');
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['MO', 'Jefferson City'],
+    ['MO', 'Kansas City'],
+    ['SD', 'Albion'],
+    ['TX', 'Statewide'],
+    ['AK', 'Chugach School District'],
+  ])(
+    'omits close matches on unknown_county when none qualifies for %s %j (#80)',
+    async (state, county) => {
+      const message = await rejected({ state, county }, 'unknown_county');
+      expect(message).toBe(
+        `No matching county-level name in the OpenFEMA declaration snapshot for ${state}.`,
+      );
+      expect(message).not.toContain('Close matches');
+    },
+  );
+
+  it('describes punctuation, Saint/Sainte, and VI Island county matching (#80)', () => {
+    const d = femaSearchNfip.input.shape.county.description ?? '';
+    expect(d).toMatch(/apostrophe/i);
+    expect(d).toMatch(/dash/i);
+    expect(d).toMatch(/Saint/i);
+    expect(d).toMatch(/St\. Croix/);
   });
   it('ignores a blank county name without changing numeric forms or adding resolution metadata', async () => {
     expect(await filterSent({ county: '  ', county_code: '201' })).toBe(
