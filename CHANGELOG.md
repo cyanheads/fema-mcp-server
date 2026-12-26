@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.8.1](changelog/0.8.x/0.8.1.md) — 2026-12-26
+
+County filters now fold accents, punctuation, dashes, and Saint/USVI variants with NFIP close-match suggestions; fema_query_dataset lists valid fields on unknown-field errors and four tools accept common input aliases.
+
 ## [0.8.0](changelog/0.8.x/0.8.0.md) — 2026-12-26 · ⚠️ Breaking
 
 NFIP claims can be searched by county name. OpenFEMA dataset previews now stage records for SQL only on request.
