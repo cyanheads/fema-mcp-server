@@ -28,18 +28,48 @@ const legacyAreas = [
   ['Yakutat', 'Borough'],
 ] as const;
 
+const legacyReservations = [
+  'Shakopee Community (Indian Reservation)',
+  'Turtle Mountain Indian Reservation',
+  'Turtle Mountain Reservation and Trust Lands (& ND)',
+  'Umatilla Indian Reservation',
+  'Winnebago Indian Reservation',
+];
+
 const countyVocabulary = [
   ...new Set([
     ...PA_COUNTIES,
+    ...legacyReservations,
     ...legacyAreas.flatMap(([name, type]) => [`${name} (${type})`, `${name} ${type}`]),
     ...DESIGNATED_AREAS.flatMap((area) => {
-      const typed = /^(.+) \(?(County|Parish|Borough|Census Area)\)?$/.exec(area);
+      const typed = /^(.+) \(?(County|Parish|Borough|Census Area|Municipio)\)?$/.exec(area);
       return typed ? [`${typed[1]} ${typed[2]}`, `${typed[1]} (${typed[2]})`] : [area];
     }),
   ]),
 ];
 
 describe('countySpellings', () => {
+  it('retains bare PA names and never invents an unknown Municipio counterpart', () => {
+    expect(countySpellings('adjuntas')).toContain('Adjuntas');
+    expect(countySpellings('Zqx Municipio')).toEqual([
+      'Zqx Municipio',
+      'zqx municipio',
+      'ZQX MUNICIPIO',
+    ]);
+  });
+  it('matches all Puerto Rico municipios with either terminal spelling but never a bare PA name', () => {
+    const municipalities = DESIGNATED_AREAS.filter((area) => area.endsWith(' Municipio'));
+    expect(municipalities).toHaveLength(78);
+    for (const area of municipalities) {
+      const typed = area.replace(' Municipio', ' (Municipio)');
+      for (const input of [typed.toLowerCase(), area.toUpperCase()]) {
+        const forms = countySpellings(input);
+        expect(forms).toContain(area);
+        expect(forms).toContain(typed);
+        expect(forms).not.toContain(area.replace(' Municipio', ''));
+      }
+    }
+  });
   it('preserves genuine name tokens and precise versus bare substring matching', () => {
     for (const name of [
       'County Line',

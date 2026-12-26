@@ -178,7 +178,7 @@ export const femaGetPublicAssistance = tool('fema_get_public_assistance', {
       .string()
       .optional()
       .describe(
-        'Filter by county name (e.g., Harris, dekalb). Case-insensitive substring match: harris also matches Harrison. Recognized terminal County, Parish, Borough, and Census Area names accept plain or parenthesized types; unknown names retain original case fallbacks.',
+        'Filter by county name (e.g., Harris, dekalb). Case-insensitive substring match: harris also matches Harrison. Recognized terminal County, Parish, Borough, Census Area, and Municipio names accept plain or parenthesized types; unknown names retain original case fallbacks.',
       ),
     limit: z
       .number()

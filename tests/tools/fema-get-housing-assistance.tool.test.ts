@@ -530,17 +530,20 @@ function errorOf(result: { structuredContent?: unknown }): ErrorEnvelope {
 }
 
 describe('femaGetHousingAssistance — filters reaching OpenFEMA', () => {
-  it('wires suffix matching into both housing datasets (#58)', async () => {
+  it.each([
+    ['harris county', 'Harris (County)'],
+    ['Adjuntas (Municipio)', 'Adjuntas Municipio'],
+  ])('wires %s into both housing datasets (#58, #75)', async (county, stored) => {
     const fetchHousingAssistance = vi.fn().mockResolvedValue({ rows: [], count: 0 });
     await setMock({ fetchHousingAssistance });
     const result = await runToolContract(femaGetHousingAssistance, {
       disaster_number: 4332,
-      county: 'harris county',
+      county,
     });
     expect(result.isError).not.toBe(true);
     expect(fetchHousingAssistance).toHaveBeenCalledTimes(2);
     for (const call of fetchHousingAssistance.mock.calls)
-      expect(call[1].filter).toContain("substringof('Harris (County)', county)");
+      expect(call[1].filter).toContain(`substringof('${stored}', county)`);
   });
   it.each(['*county* <b>x</b> &amp;', 'line1\r\nline2'])(
     'preserves raw county %j independently in enrichment (#67)',

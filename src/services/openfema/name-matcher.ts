@@ -20,8 +20,7 @@ const index = (values: readonly string[]): IndexedVocabulary =>
   values.map((value) => [value, value.toLowerCase()] as const);
 
 /**
- * These typed names from the October 2026 snapshot disappeared or changed beyond punctuation.
- * Preserve their suffix matches without assuming a renamed area has the same boundaries.
+ * Keep spellings from older snapshots without equating renamed areas or their boundaries.
  */
 const LEGACY_AREAS = [
   'Anchorage (Borough)',
@@ -31,13 +30,20 @@ const LEGACY_AREAS = [
   'Prince of Wales-Outer Ketchikan (Census Area)',
   'Sitka (Borough)',
   'Yakutat (Borough)',
+  'Shakopee Community (Indian Reservation)',
+  'Turtle Mountain Indian Reservation',
+  'Turtle Mountain Reservation and Trust Lands (& ND)',
+  'Umatilla Indian Reservation',
+  'Winnebago Indian Reservation',
 ];
 
+const AREA_TYPES = ['County', 'Parish', 'Borough', 'Census Area', 'Municipio'];
+const AREA_SUFFIX = new RegExp(`^(.+) \\(?(${AREA_TYPES.join('|')})\\)?$`);
 const AREA_VOCABULARY = index([
   ...new Set([
     ...PA_COUNTIES,
     ...[...DESIGNATED_AREAS, ...LEGACY_AREAS].flatMap((area) => {
-      const typed = /^(.+) \(?(County|Parish|Borough|Census Area)\)?$/.exec(area);
+      const typed = AREA_SUFFIX.exec(area);
       return typed ? [`${typed[1]} ${typed[2]}`, `${typed[1]} (${typed[2]})`] : [area];
     }),
   ]),
@@ -120,9 +126,9 @@ export function countySpellings(input: string): string[] {
   if (!trimmed) return [];
   const original = spellingsIn(trimmed, AREA_VOCABULARY);
   const lower = trimmed.toLowerCase();
-  for (const type of ['county', 'parish', 'borough', 'census area']) {
-    const parenthesized = ` (${type})`;
-    const plain = ` ${type}`;
+  for (const type of AREA_TYPES) {
+    const parenthesized = ` (${type.toLowerCase()})`;
+    const plain = ` ${type.toLowerCase()}`;
     if (lower.endsWith(parenthesized) && trimmed.length > parenthesized.length) {
       const name = trimmed.slice(0, -parenthesized.length);
       const storedType = trimmed.slice(-parenthesized.length + 2, -1);

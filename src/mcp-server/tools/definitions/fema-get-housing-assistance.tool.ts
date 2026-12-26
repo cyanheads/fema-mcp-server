@@ -201,7 +201,7 @@ export const femaGetHousingAssistance = tool('fema_get_housing_assistance', {
       .string()
       .optional()
       .describe(
-        'Filter by county name (e.g., Harris, Harris County, Harris (County)). Case-insensitive substring match: bare harris also matches Harrison. Recognized terminal County, Parish, Borough, and Census Area forms match with or without parentheses, retaining the county name and type.',
+        'Filter by county name (e.g., Harris, Harris County, Harris (County)). Case-insensitive substring match: bare harris also matches Harrison. Recognized terminal County, Parish, Borough, Census Area, and Municipio forms match with or without parentheses, retaining the county name and type.',
       ),
     zip_code: z
       .union([

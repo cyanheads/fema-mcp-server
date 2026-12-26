@@ -816,6 +816,11 @@ describe('femaSearchDisasters — case-insensitive name filters (#41)', () => {
     expect(filter).toContain("substringof('Hurricane', incidentType)");
     expect(filter).toContain("substringof('O''Brien', designatedArea)");
   });
+  it('keeps Municipio in the designatedArea filter (#75)', async () => {
+    const filter = await filterSent({ state: 'PR', county: 'adjuntas (municipio)' });
+    expect(filter).toContain("substringof('Adjuntas Municipio', designatedArea)");
+    expect(filter).not.toContain("substringof('Adjuntas', designatedArea)");
+  });
   it('wires the shared typed county counterpart into designatedArea filtering (#58)', async () => {
     expect(await filterSent({ county: 'harris county' })).toContain(
       "substringof('Harris (County)', designatedArea)",

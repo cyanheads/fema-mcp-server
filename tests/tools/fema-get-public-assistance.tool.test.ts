@@ -397,6 +397,17 @@ describe('femaGetPublicAssistance', () => {
     expect(contentText(result)).toContain('Omit canvas_id');
   });
 
+  it('keeps typed municipio searches distinct from bare PA names (#75)', async () => {
+    const fetchPaProjects = vi.fn().mockResolvedValue({ rows: [], count: 0 });
+    await setMock({ fetchPaProjects });
+    await runToolContract(femaGetPublicAssistance, {
+      disaster_number: 4339,
+      county: 'adjuntas (municipio)',
+    });
+    const filter = fetchPaProjects.mock.calls[0]?.[0].filter;
+    expect(filter).toContain("substringof('Adjuntas Municipio', county)");
+    expect(filter).not.toContain("substringof('Adjuntas', county)");
+  });
   it('wires the shared suffix matcher and preserves literal project text on both surfaces (#58, #67)', async () => {
     const title = '*title* <b>x</b> &amp;';
     const fetchPaProjects = vi.fn().mockResolvedValue({
