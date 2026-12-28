@@ -215,7 +215,7 @@ it('drops the new canvas before reporting a timeout on a later claims page', asy
     expect(result.structuredContent).toMatchObject({
       error: {
         code: JsonRpcErrorCode.Timeout,
-        data: { status: 504, retryAfter: '90', recovery: { hint: expect.stringContaining('ZIP') } },
+        data: { status: 504, retryAfter: 90, recovery: { hint: expect.stringContaining('ZIP') } },
       },
     });
     expect(JSON.stringify(result.content)).toContain('ZIP');

@@ -158,12 +158,22 @@ describe('fema_search_nfip — NfipClaims v3, canvas disabled', () => {
     }
   });
 
-  it('rejects an empty event before calling OpenFEMA', async () => {
+  it('treats an empty flood_event as unset on this read-only tool', async () => {
+    const filters: (string | null)[] = [];
+    fetchMock.mockImplementation(
+      routeFetch([
+        [
+          NFIP_V3,
+          (url) => {
+            filters.push(new URL(url).searchParams.get('$filter'));
+            return envelopeResponse('NfipClaims', [v3Claim(0)], 1, 'v3');
+          },
+        ],
+      ]),
+    );
     const result = await runToolContract(femaSearchNfip, { state: 'TX', flood_event: '' });
-    expect(result.structuredContent).toMatchObject({
-      error: { data: { reason: 'invalid_arguments' } },
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(result.isError).toBeUndefined();
+    expect(filters).toEqual(["state eq 'TX'"]);
   });
   it('requests NfipClaims v3 and maps rows onto unchanged output fields on both surfaces', async () => {
     setCanvas(undefined);
