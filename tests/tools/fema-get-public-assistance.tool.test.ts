@@ -713,11 +713,14 @@ describe('femaGetPublicAssistance — filters reaching OpenFEMA', () => {
     expect(await filterSent({ disaster_number: 4332, county })).toBe('disasterNumber eq 4332');
   });
 
-  it('describes county as a case-insensitive substring match (#41, #79)', () => {
+  it('describes county as a case-insensitive substring match (#41, #79, #85)', () => {
     const d = femaGetPublicAssistance.input.shape.county.description ?? '';
     expect(d).toMatch(/case-insensitive substring/i);
     expect(d).toMatch(/accent/i);
+    expect(d).toMatch(/period/i);
+    expect(d).toMatch(/apostrophe/i);
     expect(d).toMatch(/dash/i);
+    expect(d).toMatch(/Saint/i);
   });
 
   it.each([
@@ -725,8 +728,11 @@ describe('femaGetPublicAssistance — filters reaching OpenFEMA', () => {
     [1301, 'Dona Ana County', 'Doña Ana County'],
     [4730, 'Yukon-Koyukuk Census Area', 'Yukon–Koyukuk Census Area'],
     [4767, 'Prince of Wales-Hyder Census Area', 'Prince of Wales – Hyder Census Area'],
+    [1603, 'St Tammany Parish', 'St. Tammany Parish'],
+    [4834, 'Saint Johns County', 'St. Johns County'],
+    [4530, 'Prince George’s County', "Prince George''s County"],
   ])(
-    'folds accents and dashes for disaster %i county %j to include %j (#79)',
+    'folds accents, punctuation, Saint/St., and dashes for disaster %i county %j to include %j (#79, #85)',
     async (disaster_number, county, stored) => {
       expect(await filterSent({ disaster_number, county })).toContain(
         `substringof('${stored}', county)`,

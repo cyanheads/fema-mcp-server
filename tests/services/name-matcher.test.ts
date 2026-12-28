@@ -354,6 +354,299 @@ describe('countySpellings', () => {
     expect(countySpellings('  Mayagu\u0308ez  ')).toContain('Mayaguez');
     expect(countySpellings('County')).toContain('County');
   });
+
+  it('matches all five #85 reproduction inputs to their stored spellings', () => {
+    const stTammanyParish = countySpellings('St Tammany Parish');
+    expect(stTammanyParish).toContain('St. Tammany Parish');
+    expect(stTammanyParish).toContain('St. Tammany (Parish)');
+
+    const saintJohns = countySpellings('Saint Johns County');
+    expect(saintJohns).toContain('St. Johns County');
+    expect(saintJohns).toContain('St. Johns (County)');
+
+    const princeGeorges = countySpellings('Prince George\u2019s County');
+    expect(princeGeorges).toContain("Prince George's County");
+    expect(princeGeorges).toContain("Prince George's (County)");
+
+    const stTammanyBare = countySpellings('St Tammany');
+    expect(stTammanyBare).toContain('St. Tammany');
+  });
+
+  it('folds all 44 dotted and 9 apostrophe snapshot entries across dotless, Saint/Sainte, and apostrophe forms (#85)', () => {
+    const rawEntries = [
+      ...new Set([
+        ...PA_COUNTIES,
+        ...DESIGNATED_AREAS,
+        ...legacyReservations,
+        ...legacyAreas.map(([name, type]) => `${name} (${type})`),
+      ]),
+    ];
+    const dotted = rawEntries.filter((entry) => entry.includes('.'));
+    const stEntries = dotted.filter((entry) => /(?:^| )St\. /.test(entry));
+    const steEntries = dotted.filter((entry) => /(?:^| )Ste\. /.test(entry));
+    const otherDotted = dotted.filter(
+      (entry) => !/(?:^| )St\. /.test(entry) && !/(?:^| )Ste\. /.test(entry),
+    );
+    const apostrophe = rawEntries.filter((entry) => entry.includes("'"));
+
+    expect(dotted).toHaveLength(44);
+    expect(stEntries).toHaveLength(33);
+    expect(steEntries).toHaveLength(2);
+    expect(otherDotted).toHaveLength(9);
+    expect(apostrophe).toHaveLength(9);
+
+    const typedSuffix = /^(.+) \(?(County|Parish|Borough|Census Area|Municipio)\)?$/;
+
+    for (const stored of dotted) {
+      const variants = new Set<string>([
+        stored.replaceAll('.', ''),
+        stored.replaceAll('.', '').toLowerCase(),
+        stored.replaceAll('.', '').toUpperCase(),
+      ]);
+      if (/(?:^| )St\. /.test(stored)) {
+        for (const prefix of ['Saint ', 'Saint. ', 'St ', 'St. ', 'saint ', 'ST ']) {
+          variants.add(stored.replace(/(^| )St\. /, `$1${prefix}`));
+        }
+      }
+      if (/(?:^| )Ste\. /.test(stored)) {
+        for (const prefix of ['Sainte ', 'Sainte. ', 'Ste ', 'Ste. ', 'sainte ', 'STE ']) {
+          variants.add(stored.replace(/(^| )Ste\. /, `$1${prefix}`));
+        }
+      }
+      const typed = typedSuffix.exec(stored);
+      for (const variant of variants) {
+        const forms = countySpellings(variant);
+        expect(forms.length, variant).toBeLessThanOrEqual(12);
+        expect(
+          forms.some((f) => stored.includes(f)),
+          `${variant} -> ${stored}`,
+        ).toBe(true);
+        if (typed) {
+          const plain = `${typed[1]} ${typed[2]}`;
+          const parens = `${typed[1]} (${typed[2]})`;
+          expect(forms, variant).toContain(plain);
+          expect(forms, variant).toContain(parens);
+        }
+      }
+    }
+
+    for (const stored of apostrophe) {
+      const variants = [
+        stored,
+        stored.replaceAll("'", '\u2019'), // curly right apostrophe ’
+        stored.replaceAll("'", '\u2018'), // curly left apostrophe ‘
+        stored.replaceAll("'", ''),
+        stored.replaceAll("'", '\u2019').toLowerCase(),
+        stored.replaceAll("'", '').toUpperCase(),
+      ];
+      const typed = typedSuffix.exec(stored);
+      for (const variant of variants) {
+        const forms = countySpellings(variant);
+        expect(forms.length, variant).toBeLessThanOrEqual(12);
+        expect(
+          forms.some((f) => stored.includes(f)),
+          `${variant} -> ${stored}`,
+        ).toBe(true);
+        if (typed) {
+          const plain = `${typed[1]} ${typed[2]}`;
+          const parens = `${typed[1]} (${typed[2]})`;
+          expect(forms, variant).toContain(plain);
+          expect(forms, variant).toContain(parens);
+        }
+      }
+    }
+  });
+
+  it('composes Saint/Sainte, periods, apostrophes, accents, dashes, and terminal types together (#85)', () => {
+    // Saint/St + curly or omitted apostrophe + parenthesized type
+    for (const input of [
+      'Saint Mary\u2019s (County)',
+      'Saint. Mary\u2019s County',
+      'St Marys (County)',
+      'ST MARY\u2018S COUNTY',
+    ]) {
+      const forms = countySpellings(input);
+      expect(forms, input).toContain("St. Mary's County");
+      expect(forms, input).toContain("St. Mary's (County)");
+    }
+
+    // Saint/St + NFC and NFD accents + terminal type
+    for (const input of [
+      'Saint Fran\u00e7ois County',
+      'Saint Franc\u0327ois (County)',
+      'St Fran\u00e7ois (County)',
+      'St. Franc\u0327ois County',
+    ]) {
+      const forms = countySpellings(input);
+      expect(forms, input).toContain('St. Francois County');
+      expect(forms, input).toContain('St. Francois (County)');
+    }
+
+    // Mid-string Sault Ste. Marie variants, including prefix forms
+    for (const input of ['Sault Ste Marie', 'Sault Sainte Marie', 'Sault Sainte. Marie']) {
+      expect(countySpellings(input), input).toContain('Sault Ste. Marie');
+    }
+    expect(countySpellings('SAULT STE MARIE INDIAN RESERVATION')).toContain(
+      'Sault Ste. Marie Indian Reservation',
+    );
+    expect(countySpellings('Sault Sainte')).toContain('Sault Ste.');
+    expect(countySpellings('Sault Ste.')).toContain('Sault Ste.');
+    expect(countySpellings('Sault Ste')).toContain('Sault Ste');
+
+    // Stripped periods + dash variants/spacing + parenthesized type
+    for (const input of [
+      'Pr of Wales \u2013 Outer Ketchikan (Census Area)',
+      'Pr. of Wales \u2014 Outer Ketchikan Census Area',
+    ]) {
+      const forms = countySpellings(input);
+      expect(forms, input).toContain('Pr. of Wales-Outer Ketchikan Census Area');
+      expect(forms, input).toContain('Pr. of Wales-Outer Ketchikan (Census Area)');
+    }
+    expect(countySpellings('Umatilla Res and Off \u2013 Res Trust Land')).toContain(
+      'Umatilla Res. and Off-Res. Trust Land',
+    );
+    expect(countySpellings('Turtle Mountain Res and Off - Res TL')).toContain(
+      'Turtle Mountain Res. and Off-Res. TL',
+    );
+  });
+
+  it('prevents false-positive substring regressions for Saint/Sainte, St/Ste, and tight spans (#85)', () => {
+    const falseStTargets = [
+      'Starr County',
+      'Stark County',
+      'West Carroll Parish',
+      'East Carroll Parish',
+      'Forrest County',
+      'Forest County',
+      'Amherst County',
+      'Gilchrist County',
+      'Houston County',
+    ];
+    for (const input of ['Saint', 'Saint.', 'St.', 'St..']) {
+      const forms = countySpellings(input);
+      expect(forms, input).toContain('St.');
+      expect(forms, input).not.toContain('St');
+      expect(forms, input).not.toContain('st');
+      expect(forms, input).not.toContain('ST');
+      for (const target of falseStTargets) {
+        expect(
+          forms.some((f) => target.includes(f)),
+          `${input} should not match ${target}`,
+        ).toBe(false);
+      }
+    }
+
+    const falseStCTargets = [
+      'East Carroll Parish',
+      'West Carroll Parish',
+      'Forrest County',
+      'Forest County',
+      'Amherst County',
+      'Gilchrist County',
+    ];
+    for (const input of ['Saint C', 'St. C', 'St C']) {
+      const forms = countySpellings(input);
+      expect(forms, input).toContain('St. C');
+      expect(forms, input).not.toContain('st C');
+      for (const target of falseStCTargets) {
+        expect(
+          forms.some((f) => target.includes(f)),
+          `${input} should not match ${target}`,
+        ).toBe(false);
+      }
+    }
+    expect(countySpellings('Saint C')).not.toContain('St C');
+    expect(countySpellings('St. C')).not.toContain('St C');
+
+    for (const input of [
+      'St. County',
+      'St County',
+      'Saint County',
+      'St. (County)',
+      'St (County)',
+      'Saint (County)',
+    ]) {
+      const forms = countySpellings(input);
+      expect(forms, input).not.toContain('st County');
+      expect(forms, input).not.toContain('st (County)');
+      for (const target of falseStCTargets) {
+        expect(
+          forms.some((f) => target.includes(f)),
+          `${input} should not match ${target}`,
+        ).toBe(false);
+      }
+    }
+
+    const falseSteTargets = [
+      'Steuben County',
+      'Stephens County',
+      'Custer County',
+      'Chester County',
+      'Lancaster County',
+    ];
+    for (const input of ['Sainte', 'Sainte.', 'Ste.']) {
+      const forms = countySpellings(input);
+      expect(forms, input).toContain('Ste.');
+      expect(forms, input).not.toContain('Ste');
+      expect(forms, input).not.toContain('ste');
+      expect(forms, input).not.toContain('STE');
+      for (const target of falseSteTargets) {
+        expect(
+          forms.some((f) => target.includes(f)),
+          `${input} should not match ${target}`,
+        ).toBe(false);
+      }
+    }
+
+    // Bare St / Ste stay literal (matching v0.8.1).
+    expect(countySpellings('St')).toEqual(['St', 'st', 'ST']);
+    expect(countySpellings('Ste')).toEqual(['Ste', 'ste', 'STE']);
+
+    // Words containing saint/st as non-word-bounded stems stay untouched.
+    for (const input of ['Saints', 'Saintly', "Saint's", 'Saint\u2019s', '1st County']) {
+      expect(countySpellings(input), input).not.toContain('St.');
+    }
+    expect(countySpellings('Starr')).toEqual(['Starr', 'starr', 'STARR']);
+    expect(countySpellings('West')).toEqual(['West', 'west', 'WEST']);
+
+    // Tight spans never extend ends[last] over stripped punctuation.
+    expect(countySpellings('Anne')).not.toContain("Anne'");
+    expect(countySpellings('Mary')).not.toContain("Mary'");
+    expect(countySpellings('Isl')).not.toContain('Isl.');
+    expect(countySpellings('es')).toEqual(['Es', "e's", 'eS', 'es', 'ES']);
+  });
+
+  it('guards punctuation-only and orphaned-punctuation inputs to fixed fallbacks only (#85)', () => {
+    for (const punct of ['.', '..', "'", '\u2019', '\u2018', '. .', "' \u2019"]) {
+      expect(countySpellings(punct), punct).toEqual([punct.trim()]);
+    }
+    for (const input of [
+      '. County',
+      '. (County)',
+      "' County",
+      '\u2019 County',
+      '\u2018 County',
+      "' (County)",
+      'Harris .',
+      "Harris '",
+      'Harris \u2019',
+      '. - Hyder',
+      'St .',
+      'Harris . County',
+    ]) {
+      const forms = countySpellings(input);
+      expect(forms, input).not.toContain(' County');
+      expect(forms, input).not.toContain(' (County)');
+      expect(forms, input).not.toContain('-Hyder');
+      expect(forms, input).not.toContain('Harris ');
+      expect(forms, input).not.toContain('St.');
+      expect(forms, input).not.toContain('Harris County');
+      expect(
+        forms.every((f) => /[.'\u2018\u2019]/.test(f)),
+        input,
+      ).toBe(true);
+    }
+  });
 });
 
 describe('incidentTypeSpellings', () => {
@@ -428,6 +721,16 @@ describe('incidentTypeSpellings', () => {
   it('treats a blank as no filter', () => {
     expect(incidentTypeSpellings('   ')).toEqual([]);
   });
+
+  it('stays isolated from county period, apostrophe, and Saint/Sainte folding (#85)', () => {
+    expect(incidentTypeSpellings('Storm.')).toEqual(['Storm.', 'storm.', 'STORM.']);
+    expect(incidentTypeSpellings('Flood.')).toEqual(['Flood.', 'flood.', 'FLOOD.']);
+    expect(incidentTypeSpellings("Storm's")).not.toContain('Storm');
+    expect(incidentTypeSpellings('Storm\u2019s')).not.toContain('Storm');
+    expect(incidentTypeSpellings('St. Storm')).not.toContain('Storm');
+    expect(incidentTypeSpellings('Saint')).toEqual(['Saint', 'saint', 'SAINT']);
+    expect(incidentTypeSpellings('Sainte')).toEqual(['Sainte', 'sainte', 'SAINTE']);
+  });
 });
 
 describe('anySubstringFilter', () => {
@@ -466,15 +769,18 @@ describe('name vocabulary snapshot', () => {
  * The most distinct stored forms any folded substring can resolve to in a vocabulary: every
  * span-mapped folded substring of every stored value, grouped by its folded key.
  */
-function mostStoredForms(vocabulary: readonly string[]): number {
+function mostStoredForms(vocabulary: readonly string[], county = false): number {
   const isDash = (c: number) =>
     c === 0x2d || c === 0x2011 || c === 0x2013 || c === 0x2014 || c === 0x2212;
   const isSpace = (c: number) => c === 0x20 || (c >= 0x09 && c <= 0x0d);
+  const isCountyPunct = (c: number) => c === 0x2e || c === 0x27 || c === 0x2018 || c === 0x2019;
+  const isBoundary = (c: number) =>
+    isSpace(c) || isDash(c) || c === 0x28 || c === 0x29 || c === 0x2c || c === 0x2f;
   const forms = new Map<string, Set<string>>();
   for (const value of vocabulary) {
-    let folded = '';
-    const starts: number[] = [];
-    const ends: number[] = [];
+    let baseFolded = '';
+    const baseStarts: number[] = [];
+    const baseEnds: number[] = [];
     let i = 0;
     while (i < value.length) {
       const code = value.charCodeAt(i);
@@ -482,9 +788,9 @@ function mostStoredForms(vocabulary: readonly string[]): number {
         const start = i;
         i++;
         while (i < value.length && isSpace(value.charCodeAt(i))) i++;
-        folded += '-';
-        starts.push(start);
-        ends.push(i);
+        baseFolded += '-';
+        baseStarts.push(start);
+        baseEnds.push(i);
         continue;
       }
       if (isSpace(code)) {
@@ -494,26 +800,72 @@ function mostStoredForms(vocabulary: readonly string[]): number {
           const start = i;
           i = ws + 1;
           while (i < value.length && isSpace(value.charCodeAt(i))) i++;
-          folded += '-';
-          starts.push(start);
-          ends.push(i);
+          baseFolded += '-';
+          baseStarts.push(start);
+          baseEnds.push(i);
           continue;
         }
         for (let k = i; k < ws; k++) {
-          folded += value[k];
-          starts.push(k);
-          ends.push(k + 1);
+          baseFolded += value[k];
+          baseStarts.push(k);
+          baseEnds.push(k + 1);
         }
         i = ws;
         continue;
       }
       const piece = (value[i] as string).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
       for (let k = 0; k < piece.length; k++) {
-        folded += piece[k];
-        starts.push(i);
-        ends.push(i + 1);
+        baseFolded += piece[k];
+        baseStarts.push(i);
+        baseEnds.push(i + 1);
       }
       i++;
+    }
+    let folded = baseFolded;
+    let starts = baseStarts;
+    let ends = baseEnds;
+    if (county) {
+      folded = '';
+      starts = [];
+      ends = [];
+      let p = 0;
+      while (p < baseFolded.length) {
+        const atStart = p === 0 || isBoundary(baseFolded.charCodeAt(p - 1));
+        if (
+          atStart &&
+          baseFolded.startsWith('ste.', p) &&
+          (p + 4 === baseFolded.length || isBoundary(baseFolded.charCodeAt(p + 4)))
+        ) {
+          for (let k = 0; k < 4; k++) {
+            folded += baseFolded[p + k];
+            starts.push(baseStarts[p + k] as number);
+            ends.push(baseEnds[p + k] as number);
+          }
+          p += 4;
+          continue;
+        }
+        if (
+          atStart &&
+          baseFolded.startsWith('st.', p) &&
+          (p + 3 === baseFolded.length || isBoundary(baseFolded.charCodeAt(p + 3)))
+        ) {
+          for (let k = 0; k < 3; k++) {
+            folded += baseFolded[p + k];
+            starts.push(baseStarts[p + k] as number);
+            ends.push(baseEnds[p + k] as number);
+          }
+          p += 3;
+          continue;
+        }
+        if (isCountyPunct(baseFolded.charCodeAt(p))) {
+          p++;
+          continue;
+        }
+        folded += baseFolded[p];
+        starts.push(baseStarts[p] as number);
+        ends.push(baseEnds[p] as number);
+        p++;
+      }
     }
     for (let start = 0; start < folded.length; start++) {
       for (let end = start + 1; end <= folded.length; end++) {
@@ -544,11 +896,11 @@ describe('worst case over every input', () => {
    * so the county bound becomes 12, still below OpenFEMA's 100-level nesting limit.
    */
   it('the snapshot holds at most 4 stored forms of any folded county substring and 2 of any incident-type substring', () => {
-    expect(mostStoredForms(countyVocabulary)).toBe(4); // "on", "ap", "up", "-"
+    expect(mostStoredForms(countyVocabulary, true)).toBe(4); // "es", "on", "ap", "up", "-"
     expect(mostStoredForms(INCIDENT_TYPES)).toBe(2); // "b": B, b
   });
 
-  it('1- and 2-character inputs, the most ambiguous, resolve to at most 6 spellings (4 for ASCII)', () => {
+  it('1- and 2-character inputs, the most ambiguous, resolve to at most 6 spellings (5 for ASCII)', () => {
     let maxAscii = 0;
     let maxAll = 0;
     for (const base of shortInputs(countyVocabulary)) {
@@ -564,20 +916,24 @@ describe('worst case over every input', () => {
         .flatMap((input) => [input, input.toUpperCase()])
         .map((i) => incidentTypeSpellings(i).length),
     );
-    expect(maxAscii).toBe(4);
+    expect(maxAscii).toBe(5); // "es": Es, e's, eS, es, ES
     expect(maxAll).toBe(6); // e.g., "oñ": ON, On, on, oñ + OÑ, Oñ
     expect(maxIncident).toBe(3);
   });
 
-  it('keeps worst-case encoded OData URLs for every stored county well below OpenFEMA’s ~8,900-char limit (#79)', () => {
+  it('keeps worst-case encoded OData URLs for every stored county well below OpenFEMA’s ~8,900-char limit (#79, #85)', () => {
     let maxUrl = 0;
+    let maxStoredSpellings = 0;
     for (const stored of countyVocabulary) {
-      const filter = anySubstringFilter('designatedArea', countySpellings(stored));
+      const spellings = countySpellings(stored);
+      if (spellings.length > maxStoredSpellings) maxStoredSpellings = spellings.length;
+      const filter = anySubstringFilter('designatedArea', spellings);
       const urlLen =
         'https://www.fema.gov/api/open/v2/DisasterDeclarationsSummaries?$inlinecount=allpages&$top=10000&$orderby=declarationDate%20desc&$filter='
           .length + encodeURIComponent(filter).length;
       if (urlLen > maxUrl) maxUrl = urlLen;
     }
+    expect(maxStoredSpellings).toBeLessThanOrEqual(12);
     expect(maxUrl).toBeLessThan(1_500);
   });
 });
@@ -633,10 +989,24 @@ describe('scan time on caller-sized input', () => {
     ['repeated spaced dashes', (n: number) => ' - '.repeat(Math.ceil(n / 3)).slice(0, n)],
     ['long combining-mark run', (n: number) => `a${'\u0301'.repeat(n)}`],
     ['combining-mark-only run', (n: number) => '\u0301'.repeat(n)],
+    ['repeated St. prefixes', (n: number) => 'St. '.repeat(Math.ceil(n / 4)).slice(0, n)],
+    ['repeated Saint prefixes', (n: number) => 'Saint '.repeat(Math.ceil(n / 6)).slice(0, n)],
+    ['repeated Sainte prefixes', (n: number) => 'Sainte '.repeat(Math.ceil(n / 7)).slice(0, n)],
+    [
+      'overlapping Saint/St/Sainte/Ste prefixes',
+      (n: number) => 'Saint St. Sainte Ste. St Ste '.repeat(Math.ceil(n / 29)).slice(0, n),
+    ],
+    ['long dot run', (n: number) => '.'.repeat(n)],
+    ['long curly apostrophe run', (n: number) => '\u2019'.repeat(n)],
+    ['saint followed by long dot run and tail', (n: number) => `saint${'.'.repeat(n)}x`],
+    [
+      'one long St. line ending in a break',
+      (n: number) => `${'St. x '.repeat(Math.ceil(n / 6)).slice(0, n)}\ny`,
+    ],
     ['a plain suffix', (n: number) => `${'x'.repeat(n)} County`],
     ['a parenthesized suffix', (n: number) => `${'x'.repeat(n)} (County)`],
   ])(
-    'keeps folding and suffix scanning linear on %s (#58, #79)',
+    'keeps folding and suffix scanning linear on %s (#58, #79, #85)',
     (_, make) => {
       const baseInput = make(5_000);
       for (const size of [20_000, 80_000, 320_000]) {

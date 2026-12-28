@@ -202,7 +202,7 @@ export const femaGetHousingAssistance = tool('fema_get_housing_assistance', {
       .string()
       .optional()
       .describe(
-        'Filter by county name (e.g., Harris, Harris County, Harris (County), Mayagüez). Case-insensitive substring match that ignores accents and dash style or spacing (hyphens and en/em dashes): bare harris also matches Harrison. Recognized terminal County, Parish, Borough, Census Area, and Municipio forms match with or without parentheses, retaining the county name and type.',
+        'Filter by county name (e.g., Harris, Harris County, Harris (County), Mayagüez, St Tammany). Case-insensitive substring match that ignores accents, periods, apostrophes, dash style or spacing (hyphens and en/em dashes), and Saint/Sainte vs St./Ste.: bare harris also matches Harrison. Recognized terminal County, Parish, Borough, Census Area, and Municipio forms match with or without parentheses, retaining the county name and type.',
       ),
     zip_code: z
       .union([

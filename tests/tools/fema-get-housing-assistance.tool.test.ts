@@ -1080,8 +1080,10 @@ describe('femaGetHousingAssistance — county and zip_code filters (#47)', () =>
   it.each([
     [4339, 'Mayagüez', 'Mayaguez'],
     [1659, 'Doña Ana', 'Dona Ana'],
+    [1603, 'St Tammany', 'St. Tammany'],
+    [4530, 'Prince George’s County', "Prince George''s County"],
   ])(
-    'folds accents in disaster %i county %j to include %j in both datasets (#79)',
+    'folds accents, punctuation, and Saint/St. in disaster %i county %j to include %j in both datasets (#79, #85)',
     async (disaster_number, county, stored) => {
       expect(await filterSent({ disaster_number, county })).toContain(
         `substringof('${stored}', county)`,
@@ -1089,11 +1091,14 @@ describe('femaGetHousingAssistance — county and zip_code filters (#47)', () =>
     },
   );
 
-  it('describes county as ignoring accents and dashes (#79)', () => {
+  it('describes county as ignoring accents, punctuation, Saint/St., and dashes (#79, #85)', () => {
     const d = femaGetHousingAssistance.input.shape.county.description ?? '';
     expect(d).toMatch(/case-insensitive substring/i);
     expect(d).toMatch(/accent/i);
+    expect(d).toMatch(/period/i);
+    expect(d).toMatch(/apostrophe/i);
     expect(d).toMatch(/dash/i);
+    expect(d).toMatch(/Saint/i);
   });
 });
 
