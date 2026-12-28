@@ -72,11 +72,6 @@ export interface OpenFemaCatalogRow {
   webService?: string;
 }
 
-/** A row of `OpenFemaDataSetFields`, as selected by `name`. */
-export interface OpenFemaFieldRow {
-  name?: string;
-}
-
 /** A dataset version's deprecation, as the service reports it from `DeprecationInformation`. */
 export interface DatasetDeprecation {
   /** ISO 8601 date the version stops being served, when OpenFEMA gives one. */
@@ -125,6 +120,7 @@ export interface RawDisasterDeclaration {
   incidentBeginDate?: string;
   incidentEndDate?: string;
   incidentType?: string;
+  lastIAFilingDate?: string | null;
   lastRefresh?: string;
   paProgramDeclared?: boolean;
   placeCode?: string;

@@ -345,6 +345,20 @@ describe('convenience fetchers', () => {
     ]);
   });
 
+  it('omits %24inlinecount when inlinecount is false and keeps it when true or omitted', async () => {
+    fetchMock.mockImplementation(
+      routeFetch([[endpoint(DDS, 2), () => envelopeResponse(DDS, [{ disasterNumber: 4781 }], 0)]]),
+    );
+    await svc.fetchDisasters({ top: 1, inlinecount: false }, createMockContext());
+    await svc.fetchDisasters({ top: 1, inlinecount: true }, createMockContext());
+    await svc.fetchDisasters({ top: 1 }, createMockContext());
+    expect(calledUrls(fetchMock)).toEqual([
+      'https://www.fema.gov/api/open/v2/DisasterDeclarationsSummaries?%24top=1',
+      'https://www.fema.gov/api/open/v2/DisasterDeclarationsSummaries?%24inlinecount=allpages&%24top=1',
+      'https://www.fema.gov/api/open/v2/DisasterDeclarationsSummaries?%24inlinecount=allpages&%24top=1',
+    ]);
+  });
+
   it('requests each pinned entity and version without reading the catalog', async () => {
     fetchMock.mockImplementation(
       routeFetch([
@@ -1237,25 +1251,200 @@ describe('fetchDataset — catalog version resolution', () => {
   });
 });
 
-describe('fetchDataset — unknown-field schema lookup (#81)', () => {
-  const FIELDS_URL = endpoint('OpenFemaDataSetFields', 1);
-  const DDS_FIELDS_RAW = [
-    { name: 'state' },
-    { name: 'disasterNumber' },
-    { name: 'declarationDate' },
-    { name: 'state' },
-    { name: '  ' },
-    { name: null },
-    { name: 42 },
+describe('fetchDataset — unknown-field sample-row lookup (#81, #84)', () => {
+  const IPAWS = 'IpawsArchivedAlerts';
+  const FEMA_REGIONS = 'FemaRegions';
+
+  const EXTENDED_CATALOG = [
+    ...CATALOG_ROWS,
+    {
+      name: IPAWS,
+      version: 1,
+      webService: 'https://www.fema.gov/api/open/v1/IpawsArchivedAlerts',
+    },
+    {
+      name: FEMA_REGIONS,
+      version: 2,
+      webService: 'https://www.fema.gov/api/open/v2/FemaRegions',
+    },
   ];
+
+  /** Sample DDS row with blank keys mixed in to verify sorting and blank-key filtering. */
+  const DDS_SAMPLE_ROW = {
+    state: 'TX',
+    disasterNumber: 4781,
+    declarationDate: '2024-09-27T00:00:00.000Z',
+    '': 'ignored',
+    '   ': 'ignored',
+  };
   const DDS_FIELDS_SORTED = ['declarationDate', 'disasterNumber', 'state'];
 
-  const fieldsResponse = (rows: readonly unknown[]) =>
-    envelopeResponse('OpenFemaDataSetFields', [...rows], rows.length, 'v1');
+  /** Live-captured 18-key row shape from `v1/IpawsArchivedAlerts?$top=1`. */
+  const IPAWS_SAMPLE_ROW = {
+    originalMessage: '<alert/>',
+    identifier: 'urn:oid:2.49.0.1.840.0.1',
+    sender: 'w-nws.webmaster@noaa.gov',
+    sent: '2021-12-30T14:58:00.000Z',
+    status: 'Actual',
+    msgType: 'Cancel',
+    source: null,
+    scope: 'Public',
+    restriction: null,
+    addresses: null,
+    code: ['IPAWSv1.0'],
+    note: null,
+    searchGeometry: null,
+    incidents: null,
+    cogId: 200032,
+    id: '8598c5d4-0ec4-4c3a-b8ef-c741399047dd',
+    xmlns: 'urn:oasis:names:tc:emergency:cap:1.2',
+    info: [
+      {
+        event: 'Freeze Warning',
+        severity: 'Minor',
+        urgency: 'Past',
+        eventCode: [{ id: 1582, name: 'SAME', value: 'NWS' }],
+      },
+    ],
+  };
+  const IPAWS_FIELDS_SORTED = Object.keys(IPAWS_SAMPLE_ROW).sort();
 
-  const fieldLookupUrls = () => calledUrls(fetchMock).filter((url) => url.startsWith(FIELDS_URL));
+  /** Live-captured 39-key row shape from `v1/DataSets?$top=1` (includes `distribution`, not `accessURL`/`datasetSize`/`format`). */
+  const DATASETS_SAMPLE_ROW = {
+    identifier: 'openfema-39',
+    name: 'NfipCommunityStatusBook',
+    title: 'NFIP Community Status Book',
+    description: 'Community status book.',
+    webService: 'https://www.fema.gov/api/open/v1/NfipCommunityStatusBook',
+    dataDictionary: 'https://www.fema.gov/openfema-data-page/nfip-community-status-book-v1',
+    keyword: ['NFIP'],
+    modified: '2026-07-28T00:00:00.000Z',
+    publisher: 'FEMA/Resilience/FIMA',
+    contactPoint: 'OpenFEMA',
+    mbox: 'openfema@fema.gov',
+    accessLevel: 'public',
+    landingPage: 'https://www.fema.gov/floodplain-management',
+    temporal: '1968-01-01/',
+    api: true,
+    version: 1,
+    bureauCode: ['024:70'],
+    programCode: ['024:039'],
+    accessLevelComment: null,
+    license: null,
+    spatial: null,
+    theme: 'National Flood Insurance Program',
+    dataQuality: 'true',
+    accrualPeriodicity: 'R/P1D',
+    language: 'en-US',
+    primaryITInvestmentUII: null,
+    references: null,
+    issued: '1968-01-01T00:00:00.000Z',
+    systemOfRecords: null,
+    recordCount: 25144,
+    depDate: null,
+    depApiMessage: null,
+    depWebMessage: null,
+    depNewURL: null,
+    hash: '0d6f032c9a7a76de97bb510ad0374904e7793775',
+    lastRefresh: '2026-12-14T17:21:45.226Z',
+    id: 'f4cc7448-a10f-4ac9-8f96-f43bfa9f3d22',
+    lastDataSetRefresh: '2026-12-28T18:48:24.104Z',
+    distribution: [
+      {
+        format: 'csv',
+        accessURL: 'https://www.fema.gov/api/open/v1/NfipCommunityStatusBook.csv',
+        datasetSize: 'tiny (< 10MB)',
+      },
+    ],
+  };
+  const DATASETS_FIELDS_SORTED = Object.keys(DATASETS_SAMPLE_ROW).sort();
 
-  it('characterization: non-unknown-field 400s issue zero OpenFemaDataSetFields requests', async () => {
+  /** Live-captured 16-key row shape from `v1/DataSetFields?$top=1` (includes `srid`). */
+  const DATASET_FIELDS_SAMPLE_ROW = {
+    datasetId: 'openfema-95',
+    openFemaDataSet: 'NfipClaims',
+    datasetVersion: 3,
+    name: 'asOfDate',
+    title: 'As of Date',
+    description: 'Effective date.',
+    type: 'datetime',
+    sortOrder: 2,
+    isSearchable: true,
+    isNestedObject: false,
+    isNullable: true,
+    primaryKey: false,
+    id: 'd2815d75-f529-4c5d-be03-758e8342173a',
+    lastRefresh: '2026-12-14T17:21:45.258Z',
+    hash: 'ad60120cdc07ab96e0c8ab70785889a3abd26ed2',
+    srid: null,
+  };
+  const DATASET_FIELDS_SORTED = Object.keys(DATASET_FIELDS_SAMPLE_ROW).sort();
+
+  /** Live-captured 12-key row shape from `v2/FemaRegions?$top=1` (retains `loc` and `regionGeometry`). */
+  const FEMA_REGIONS_SAMPLE_ROW = {
+    name: 'Region 1',
+    region: 1,
+    address: '99 High Street',
+    city: 'Boston',
+    state: 'MA',
+    zipCode: '02110',
+    states: ['CT', 'MA', 'ME', 'NH', 'RI', 'VT'],
+    loc: { type: 'Point', coordinates: [-71.055, 42.354] },
+    regionGeometry: { type: 'MultiPolygon', coordinates: [] },
+    lastRefresh: '2026-12-14T17:21:45.258Z',
+    hash: 'abc123',
+    id: 'region-1-id',
+  };
+  const FEMA_REGIONS_FIELDS_SORTED = Object.keys(FEMA_REGIONS_SAMPLE_ROW).sort();
+
+  const sampleUrl = (entity: string, version: number) => `${endpoint(entity, version)}%24top=1`;
+  const sampleResponse = (entity: string, rows: readonly unknown[], version = 'v2') =>
+    envelopeResponse(entity, [...rows], 0, version);
+  const sampleLookupUrls = (entity = DDS, version = 2) =>
+    calledUrls(fetchMock).filter((url) => url === sampleUrl(entity, version));
+
+  const unknownFieldErrorBody = (
+    clause: 'select' | 'filter' | 'orderby',
+    field: string,
+    dataset = DDS,
+  ) => {
+    if (clause === 'select') {
+      return {
+        error: [
+          {
+            name: 'OData Query Parser Error',
+            code: 'OF_OQP_003',
+            type: '$select criteria error',
+            message: `Criteria includes field "${field}" not found in the data model.  Please check to ensure the fields are valid.`,
+          },
+        ],
+      };
+    }
+    if (clause === 'orderby') {
+      return {
+        error: [
+          {
+            name: 'OData Query Parser Error',
+            code: 'OF_OQP_001',
+            type: '$orderby criteria error',
+            message: `Field "${field}" not found in the data model.  Please check to ensure the fields are valid.`,
+          },
+        ],
+      };
+    }
+    return {
+      error: [
+        {
+          name: 'OData Query Parser Error',
+          code: 'OF_OQP_002',
+          type: '$filter criteria error',
+          message: `Field "${field}" not found in the model path ${dataset}.  Please check that the fields are valid.`,
+        },
+      ],
+    };
+  };
+
+  it('characterization: non-unknown-field 400s issue zero sample-row lookups', async () => {
     const cases: Array<[string, Record<string, string>, unknown]> = [
       ['Int16 overflow', { filter: 'fyDeclared eq 40000' }, ERROR_BODIES.filterFyDeclaredOverflow],
       [
@@ -1271,8 +1460,8 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
       fetchMock.mockImplementation(
         routeFetch([
           [CATALOG_URL, () => catalogResponse()],
+          [sampleUrl(DDS, 2), () => sampleResponse(DDS, [DDS_SAMPLE_ROW])],
           [endpoint(DDS, 2), () => jsonResponse(400, body)],
-          [FIELDS_URL, () => fieldsResponse(DDS_FIELDS_RAW)],
         ]),
       );
       const local = new OpenFemaService(
@@ -1282,7 +1471,7 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
       const error = await rejection(local.fetchDataset(DDS, { ...opts, top: 1 }, queryCtx()));
       expect(error.code).toBe(JsonRpcErrorCode.ValidationError);
       expect(error.data).not.toHaveProperty('availableFields');
-      expect(fieldLookupUrls()).toHaveLength(0);
+      expect(sampleLookupUrls(DDS, 2)).toHaveLength(0);
       expect(calledUrls(fetchMock)).toHaveLength(2);
     }
   });
@@ -1317,13 +1506,13 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
       'OF_OQP_001',
     ],
   ] as const)(
-    'enriches unknown %s field with deduplicated sorted fields and caches them',
+    'enriches unknown %s field with sorted sample-row keys (omitting $inlinecount) and caches them',
     async (_label, opts, body, reason, code) => {
       fetchMock.mockImplementation(
         routeFetch([
           [CATALOG_URL, () => catalogResponse()],
+          [sampleUrl(DDS, 2), () => sampleResponse(DDS, [DDS_SAMPLE_ROW])],
           [endpoint(DDS, 2), () => jsonResponse(400, body)],
-          [FIELDS_URL, () => fieldsResponse(DDS_FIELDS_RAW)],
         ]),
       );
       const first = await rejection(svc.fetchDataset(DDS, { ...opts, top: 1 }, queryCtx()));
@@ -1339,37 +1528,271 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
       const hint = (first.data?.recovery as { hint?: string } | undefined)?.hint ?? '';
       expect(hint).toContain('available fields listed above');
       expect(hint).not.toContain('limit 1');
+      expect(hint).not.toContain('limit: 1');
       if (reason === 'invalid_filter') {
         expect(hint).toContain("state eq 'TX', not state eq TX");
       }
 
-      // Cold: catalog + failing query + OpenFemaDataSetFields = 3 requests.
+      // Cold: catalog + failing query + 1-row sample lookup = 3 requests.
       expect(calledUrls(fetchMock)).toHaveLength(3);
-      expect(fieldLookupUrls()).toHaveLength(1);
-      const lookupUrl = new URL(fieldLookupUrls()[0] ?? '');
-      expect(lookupUrl.pathname).toBe('/api/open/v1/OpenFemaDataSetFields');
-      expect(lookupUrl.searchParams.get('$filter')).toBe(
-        "openFemaDataSet eq 'DisasterDeclarationsSummaries' and datasetVersion eq 2",
-      );
-      expect(lookupUrl.searchParams.get('$select')).toBe('name');
-      expect(lookupUrl.searchParams.get('$top')).toBe('1000');
+      expect(sampleLookupUrls(DDS, 2)).toEqual([
+        'https://www.fema.gov/api/open/v2/DisasterDeclarationsSummaries?%24top=1',
+      ]);
 
       // Mutating the returned array must not corrupt the cached list.
       const returnedFields = first.data?.availableFields;
       if (!Array.isArray(returnedFields)) throw new Error('expected availableFields array');
       returnedFields.push('corrupted');
 
-      // Second unknown-field call on the same dataset hits the cache: 1 failing query, 0 field lookups.
+      // Second unknown-field call on the same dataset hits the cache: 1 failing query, 0 sample lookups.
       const second = await rejection(
         svc.fetchDataset(DDS, { orderby: 'bogusField desc', top: 1 }, queryCtx()),
       );
       expect(second.data?.availableFields).toEqual(DDS_FIELDS_SORTED);
       expect(calledUrls(fetchMock)).toHaveLength(4);
-      expect(fieldLookupUrls()).toHaveLength(1);
+      expect(sampleLookupUrls(DDS, 2)).toHaveLength(1);
     },
   );
 
-  it('filters multi-version datasets by resolved datasetVersion', async () => {
+  it('lists exact 18 IpawsArchivedAlerts top-level keys without info.*, eventCode, or references', async () => {
+    fetchMock.mockImplementation(
+      routeFetch([
+        [CATALOG_URL, () => catalogResponse(EXTENDED_CATALOG)],
+        [sampleUrl(IPAWS, 1), () => sampleResponse(IPAWS, [IPAWS_SAMPLE_ROW], 'v1')],
+        [
+          `${endpoint(IPAWS, 1)}%24inlinecount=allpages&%24filter=eventCode`,
+          () => jsonResponse(400, unknownFieldErrorBody('filter', 'eventCode', IPAWS)),
+        ],
+        [
+          `${endpoint(IPAWS, 1)}%24inlinecount=allpages&%24select=id%2Cseverity`,
+          () => jsonResponse(400, unknownFieldErrorBody('select', 'severity', IPAWS)),
+        ],
+        [
+          `${endpoint(IPAWS, 1)}%24inlinecount=allpages&%24select=ID`,
+          () => jsonResponse(400, unknownFieldErrorBody('select', 'ID', IPAWS)),
+        ],
+      ]),
+    );
+
+    const filterErr = await rejection(
+      svc.fetchDataset(IPAWS, { filter: "eventCode eq 'TOR'", top: 1 }, queryCtx()),
+    );
+    const filterFields = filterErr.data?.availableFields;
+    expect(filterFields).toEqual(IPAWS_FIELDS_SORTED);
+    expect(IPAWS_FIELDS_SORTED).toHaveLength(18);
+    expect(filterFields).not.toContain('eventCode');
+    expect(filterFields).not.toContain('references');
+    expect(Array.isArray(filterFields) && filterFields.some((name) => name.includes('.'))).toBe(
+      false,
+    );
+    expect(sampleLookupUrls(IPAWS, 1)).toHaveLength(1);
+
+    // Warm cache: select: "id,severity" gets the same 18 keys with 0 additional lookups.
+    const selectErr = await rejection(
+      svc.fetchDataset(IPAWS, { select: 'id,severity', top: 1 }, queryCtx()),
+    );
+    expect(selectErr.data?.availableFields).toEqual(IPAWS_FIELDS_SORTED);
+    expect(sampleLookupUrls(IPAWS, 1)).toHaveLength(1);
+
+    // Case-only mismatch ("ID") preserves valid lowercase "id" and does not emit the sampled-key hint.
+    const caseErr = await rejection(svc.fetchDataset(IPAWS, { select: 'ID', top: 1 }, queryCtx()));
+    expect(caseErr.data?.availableFields).toEqual(IPAWS_FIELDS_SORTED);
+    expect(caseErr.data?.availableFields).toContain('id');
+    expect((caseErr.data?.recovery as { hint?: string } | undefined)?.hint).not.toContain(
+      'limit: 1',
+    );
+  });
+
+  it('excludes a rejected sampled key per error with a limit: 1 hint without mutating the cache', async () => {
+    fetchMock.mockImplementation(
+      routeFetch([
+        [CATALOG_URL, () => catalogResponse(EXTENDED_CATALOG)],
+        [sampleUrl(IPAWS, 1), () => sampleResponse(IPAWS, [IPAWS_SAMPLE_ROW], 'v1')],
+        [
+          `${endpoint(IPAWS, 1)}%24inlinecount=allpages&%24orderby=info`,
+          () => jsonResponse(400, unknownFieldErrorBody('orderby', 'info', IPAWS)),
+        ],
+        [
+          `${endpoint(IPAWS, 1)}%24inlinecount=allpages&%24select=id%2Cseverity`,
+          () => jsonResponse(400, unknownFieldErrorBody('select', 'severity', IPAWS)),
+        ],
+      ]),
+    );
+
+    const orderbyErr = await rejection(
+      svc.fetchDataset(IPAWS, { orderby: 'info desc', top: 1 }, queryCtx()),
+    );
+    const withoutInfo = IPAWS_FIELDS_SORTED.filter((name) => name !== 'info');
+    expect(orderbyErr.code).toBe(JsonRpcErrorCode.ValidationError);
+    expect(orderbyErr.data?.reason).toBe('invalid_orderby');
+    expect(orderbyErr.data?.availableFields).toEqual(withoutInfo);
+    expect(orderbyErr.data?.availableFields).toHaveLength(17);
+    expect(orderbyErr.data?.availableFields).not.toContain('info');
+    expect(orderbyErr.message).toContain(`Available fields (17): ${withoutInfo.join(', ')}.`);
+    const orderbyHint = (orderbyErr.data?.recovery as { hint?: string } | undefined)?.hint ?? '';
+    expect(orderbyHint).toContain('available fields listed above');
+    expect(orderbyHint).toContain('limit: 1');
+    expect(orderbyHint).toContain('"info"');
+
+    // Subsequent select error uses the unmutated 18-key cache (still includes "info", 0 extra lookups).
+    const selectErr = await rejection(
+      svc.fetchDataset(IPAWS, { select: 'id,severity', top: 1 }, queryCtx()),
+    );
+    expect(selectErr.data?.availableFields).toEqual(IPAWS_FIELDS_SORTED);
+    expect(selectErr.data?.availableFields).toContain('info');
+    expect((selectErr.data?.recovery as { hint?: string } | undefined)?.hint).not.toContain(
+      'limit: 1',
+    );
+    expect(sampleLookupUrls(IPAWS, 1)).toHaveLength(1);
+  });
+
+  it('falls back to base error without availableFields when excluding the rejected key leaves zero fields', async () => {
+    fetchMock.mockImplementation(
+      routeFetch([
+        [CATALOG_URL, () => catalogResponse(EXTENDED_CATALOG)],
+        [
+          sampleUrl(IPAWS, 1),
+          () => sampleResponse(IPAWS, [{ info: [{ severity: 'Minor' }] }], 'v1'),
+        ],
+        [
+          `${endpoint(IPAWS, 1)}%24inlinecount=allpages&%24orderby=info`,
+          () => jsonResponse(400, unknownFieldErrorBody('orderby', 'info', IPAWS)),
+        ],
+        [
+          `${endpoint(IPAWS, 1)}%24inlinecount=allpages&%24select=severity`,
+          () => jsonResponse(400, unknownFieldErrorBody('select', 'severity', IPAWS)),
+        ],
+      ]),
+    );
+
+    const emptyAfterFilter = await rejection(
+      svc.fetchDataset(IPAWS, { orderby: 'info desc', top: 1 }, queryCtx()),
+    );
+    expect(emptyAfterFilter.code).toBe(JsonRpcErrorCode.ValidationError);
+    expect(emptyAfterFilter.data).toEqual({
+      reason: 'invalid_orderby',
+      code: 'OF_OQP_001',
+      recovery: { hint: contractRecovery('invalid_orderby') },
+    });
+    expect(emptyAfterFilter.message).not.toContain('Available fields');
+
+    // The 1-key list was still cached unmutated for other unknown fields.
+    const otherErr = await rejection(
+      svc.fetchDataset(IPAWS, { select: 'severity', top: 1 }, queryCtx()),
+    );
+    expect(otherErr.data?.availableFields).toEqual(['info']);
+    expect(sampleLookupUrls(IPAWS, 1)).toHaveLength(1);
+  });
+
+  it('lists 39 DataSets keys with distribution (no accessURL/datasetSize/format) and shares cache with OpenFemaDataSets', async () => {
+    fetchMock.mockImplementation(
+      routeFetch([
+        [sampleUrl('DataSets', 1), () => sampleResponse('DataSets', [DATASETS_SAMPLE_ROW], 'v1')],
+        [
+          `${endpoint('DataSets', 1)}%24inlinecount=allpages&%24select=accessURL`,
+          () => jsonResponse(400, unknownFieldErrorBody('select', 'accessURL', 'DataSets')),
+        ],
+        [
+          `${endpoint('DataSets', 1)}%24inlinecount=allpages&%24select=Distribution`,
+          () => jsonResponse(400, unknownFieldErrorBody('select', 'Distribution', 'DataSets')),
+        ],
+        [
+          `${endpoint('OpenFemaDataSets', 1)}%24inlinecount=allpages&%24select=datasetSize`,
+          () =>
+            jsonResponse(400, unknownFieldErrorBody('select', 'datasetSize', 'OpenFemaDataSets')),
+        ],
+        [CATALOG_URL, () => catalogResponse()],
+      ]),
+    );
+
+    const err = await rejection(
+      svc.fetchDataset('DataSets', { select: 'accessURL', top: 1 }, queryCtx()),
+    );
+    expect(err.data?.availableFields).toEqual(DATASETS_FIELDS_SORTED);
+    expect(DATASETS_FIELDS_SORTED).toHaveLength(39);
+    expect(err.data?.availableFields).toContain('distribution');
+    expect(err.data?.availableFields).not.toContain('accessURL');
+    expect(err.data?.availableFields).not.toContain('datasetSize');
+    expect(err.data?.availableFields).not.toContain('format');
+    expect(sampleLookupUrls('DataSets', 1)).toHaveLength(1);
+
+    // Case-only mismatch ("Distribution") retains lowercase "distribution".
+    const caseErr = await rejection(
+      svc.fetchDataset('DataSets', { select: 'Distribution', top: 1 }, queryCtx()),
+    );
+    expect(caseErr.data?.availableFields).toContain('distribution');
+
+    // Alias `OpenFemaDataSets` shares the `DataSets:1` cache entry (0 extra sample requests).
+    const aliasErr = await rejection(
+      svc.fetchDataset('OpenFemaDataSets', { select: 'datasetSize', top: 1 }, queryCtx()),
+    );
+    expect(aliasErr.data?.availableFields).toEqual(DATASETS_FIELDS_SORTED);
+    expect(sampleLookupUrls('OpenFemaDataSets', 1)).toHaveLength(0);
+    expect(sampleLookupUrls('DataSets', 1)).toHaveLength(1);
+  });
+
+  it('lists 16 DataSetFields keys including srid without recursion and shares cache with OpenFemaDataSetFields', async () => {
+    fetchMock.mockImplementation(
+      routeFetch([
+        [CATALOG_URL, () => catalogResponse()],
+        [
+          sampleUrl('DataSetFields', 1),
+          () => sampleResponse('DataSetFields', [DATASET_FIELDS_SAMPLE_ROW], 'v1'),
+        ],
+        [
+          `${endpoint('DataSetFields', 1)}%24inlinecount=allpages&%24select=bogusField`,
+          () => jsonResponse(400, ERROR_BODIES.selectUnknownField),
+        ],
+        [
+          `${endpoint('OpenFemaDataSetFields', 1)}%24inlinecount=allpages&%24select=bogusField`,
+          () => jsonResponse(400, ERROR_BODIES.selectUnknownField),
+        ],
+      ]),
+    );
+
+    const err = await rejection(
+      svc.fetchDataset('DataSetFields', { select: 'bogusField', top: 1 }, queryCtx()),
+    );
+    expect(err.data?.availableFields).toEqual(DATASET_FIELDS_SORTED);
+    expect(DATASET_FIELDS_SORTED).toHaveLength(16);
+    expect(err.data?.availableFields).toContain('srid');
+    // 1 catalog + 1 failing query + 1 sample lookup.
+    expect(calledUrls(fetchMock)).toHaveLength(3);
+    expect(sampleLookupUrls('DataSetFields', 1)).toHaveLength(1);
+
+    // Alias `OpenFemaDataSetFields` hits the shared `DataSetFields:1` cache (0 extra lookups).
+    const aliasErr = await rejection(
+      svc.fetchDataset('OpenFemaDataSetFields', { select: 'bogusField', top: 1 }, queryCtx()),
+    );
+    expect(aliasErr.data?.availableFields).toEqual(DATASET_FIELDS_SORTED);
+    expect(calledUrls(fetchMock)).toHaveLength(4);
+  });
+
+  it('retains FemaRegions nested geometry top-level keys loc and regionGeometry', async () => {
+    fetchMock.mockImplementation(
+      routeFetch([
+        [CATALOG_URL, () => catalogResponse(EXTENDED_CATALOG)],
+        [
+          sampleUrl(FEMA_REGIONS, 2),
+          () => sampleResponse(FEMA_REGIONS, [FEMA_REGIONS_SAMPLE_ROW], 'v2'),
+        ],
+        [
+          endpoint(FEMA_REGIONS, 2),
+          () => jsonResponse(400, unknownFieldErrorBody('select', 'bogusField', FEMA_REGIONS)),
+        ],
+      ]),
+    );
+
+    const err = await rejection(
+      svc.fetchDataset(FEMA_REGIONS, { select: 'bogusField', top: 1 }, queryCtx()),
+    );
+    expect(err.data?.availableFields).toEqual(FEMA_REGIONS_FIELDS_SORTED);
+    expect(FEMA_REGIONS_FIELDS_SORTED).toHaveLength(12);
+    expect(err.data?.availableFields).toContain('loc');
+    expect(err.data?.availableFields).toContain('regionGeometry');
+  });
+
+  it('queries the resolved API version for multi-version datasets', async () => {
     const rows = [
       ...CATALOG_ROWS,
       {
@@ -1387,16 +1810,12 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
       routeFetch([
         [CATALOG_URL, () => catalogResponse(rows)],
         [
-          endpoint('MissionAssignments', 3),
-          () => jsonResponse(400, ERROR_BODIES.selectUnknownField),
+          sampleUrl('MissionAssignments', 3),
+          () => sampleResponse('MissionAssignments', [{ maId: '1', disasterNumber: 4781 }], 'v3'),
         ],
         [
-          FIELDS_URL,
-          (url) => {
-            const filter = new URL(url).searchParams.get('$filter');
-            expect(filter).toBe("openFemaDataSet eq 'MissionAssignments' and datasetVersion eq 3");
-            return fieldsResponse([{ name: 'maId' }, { name: 'disasterNumber' }]);
-          },
+          endpoint('MissionAssignments', 3),
+          () => jsonResponse(400, ERROR_BODIES.selectUnknownField),
         ],
       ]),
     );
@@ -1404,49 +1823,17 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
       svc.fetchDataset('MissionAssignments', { select: 'bogusField', top: 1 }, queryCtx()),
     );
     expect(error.data?.availableFields).toEqual(['disasterNumber', 'maId']);
-    expect(fieldLookupUrls()).toHaveLength(1);
+    expect(sampleLookupUrls('MissionAssignments', 3)).toHaveLength(1);
   });
 
-  it.each([
-    ['OpenFemaDataSets', 'DataSets', [{ name: 'identifier' }, { name: 'name' }]],
-    ['DataSets', 'DataSets', [{ name: 'identifier' }, { name: 'name' }]],
-    ['OpenFemaDataSetFields', 'DataSetFields', [{ name: 'datasetId' }, { name: 'name' }]],
-    ['DataSetFields', 'DataSetFields', [{ name: 'datasetId' }, { name: 'name' }]],
-  ] as const)(
-    'maps %s to catalog name %s in OpenFemaDataSetFields without recursion',
-    async (dataset, expectedCatalogName, rows) => {
-      fetchMock.mockImplementation(
-        routeFetch([
-          [
-            `${endpoint(dataset, 1)}%24inlinecount=allpages&%24select=bogusField`,
-            () => jsonResponse(400, ERROR_BODIES.selectUnknownField),
-          ],
-          [
-            `${FIELDS_URL}%24inlinecount=allpages&%24filter=openFemaDataSet`,
-            (url) => {
-              expect(new URL(url).searchParams.get('$filter')).toBe(
-                `openFemaDataSet eq '${expectedCatalogName}' and datasetVersion eq 1`,
-              );
-              return fieldsResponse(rows);
-            },
-          ],
-          [CATALOG_URL, () => catalogResponse()],
-        ]),
-      );
-      const error = await rejection(
-        svc.fetchDataset(dataset, { select: 'bogusField', top: 1 }, queryCtx()),
-      );
-      expect(error.data?.availableFields).toEqual(rows.map((r) => r.name).sort());
-      // Exactly 1 catalog read + 1 failing query + 1 field lookup.
-      expect(calledUrls(fetchMock)).toHaveLength(3);
-    },
-  );
-
-  it('does not recurse when querying OpenFemaDataSetFields fails with an unknown-field 400', async () => {
+  it('does not recurse when a sample-row lookup itself fails with an unknown-field 400', async () => {
     fetchMock.mockImplementation(
       routeFetch([
         [CATALOG_URL, () => catalogResponse()],
-        [FIELDS_URL, () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
+        [
+          endpoint('OpenFemaDataSetFields', 1),
+          () => jsonResponse(400, ERROR_BODIES.selectUnknownField),
+        ],
       ]),
     );
     const error = await rejection(
@@ -1461,36 +1848,6 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
     expect(calledUrls(fetchMock)).toHaveLength(3);
   });
 
-  it('escapes single quotes in catalog names when querying OpenFemaDataSetFields', async () => {
-    const rows = [
-      ...CATALOG_ROWS,
-      {
-        name: "Fema'sSpecial",
-        version: 1,
-        webService: 'https://www.fema.gov/api/open/v1/FemasSpecial',
-      },
-    ];
-    fetchMock.mockImplementation(
-      routeFetch([
-        [CATALOG_URL, () => catalogResponse(rows)],
-        [endpoint('FemasSpecial', 1), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
-        [
-          FIELDS_URL,
-          (url) => {
-            expect(new URL(url).searchParams.get('$filter')).toBe(
-              "openFemaDataSet eq 'Fema''sSpecial' and datasetVersion eq 1",
-            );
-            return fieldsResponse([{ name: 'id' }]);
-          },
-        ],
-      ]),
-    );
-    const error = await rejection(
-      svc.fetchDataset('FemasSpecial', { select: 'bogusField', top: 1 }, queryCtx()),
-    );
-    expect(error.data?.availableFields).toEqual(['id']);
-  });
-
   it.each([
     ['HTTP 404', () => htmlResponse(404)],
     ['HTTP 429', () => new Response('rate limited', { status: 429 })],
@@ -1499,11 +1856,12 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
     ['malformed JSON', () => new Response('{not json', { status: 200 })],
     ['empty body', () => new Response('', { status: 200 })],
     ['missing rows array', () => jsonResponse(200, { metadata: { count: 0 } })],
-    ['0 rows', () => fieldsResponse([])],
-    [
-      'only blank/non-string rows',
-      () => fieldsResponse([{ name: '' }, { name: '  ' }, { name: null }]),
-    ],
+    ['0 rows', () => sampleResponse(DDS, [])],
+    ['null first row', () => sampleResponse(DDS, [null])],
+    ['primitive first row', () => sampleResponse(DDS, ['not-an-object'])],
+    ['array first row', () => sampleResponse(DDS, [['a', 'b']])],
+    ['empty object first row', () => sampleResponse(DDS, [{}])],
+    ['only blank-key first row', () => sampleResponse(DDS, [{ '': 1, '   ': 2 }])],
   ] as const)(
     'degrades cleanly on %s without retrying and does not cache the failure',
     async (_label, failLookup) => {
@@ -1511,14 +1869,14 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
       fetchMock.mockImplementation(
         routeFetch([
           [CATALOG_URL, () => catalogResponse()],
-          [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
           [
-            FIELDS_URL,
+            sampleUrl(DDS, 2),
             () => {
               lookupCalls++;
-              return lookupCalls === 1 ? failLookup() : fieldsResponse(DDS_FIELDS_RAW);
+              return lookupCalls === 1 ? failLookup() : sampleResponse(DDS, [DDS_SAMPLE_ROW]);
             },
           ],
+          [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
         ]),
       );
 
@@ -1545,15 +1903,14 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
     },
   );
 
-  it('bounds a stalled field-lookup body at 2,000 ms, stops its I/O, and degrades cleanly', async () => {
+  it('bounds a stalled sample-row lookup body at 2,000 ms, stops its I/O, and degrades cleanly', async () => {
     vi.useFakeTimers();
     let stopped = false;
     fetchMock.mockImplementation(
       routeFetch([
         [CATALOG_URL, () => catalogResponse()],
-        [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
         [
-          FIELDS_URL,
+          sampleUrl(DDS, 2),
           (_url, options) =>
             new Response(
               new ReadableStream({
@@ -1571,6 +1928,7 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
               }),
             ),
         ],
+        [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
       ]),
     );
 
@@ -1589,24 +1947,17 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
     expect(stopped).toBe(true);
     expect(error.code).toBe(JsonRpcErrorCode.ValidationError);
     expect(error.data).not.toHaveProperty('availableFields');
-    expect(fieldLookupUrls()).toHaveLength(1);
+    expect(sampleLookupUrls(DDS, 2)).toHaveLength(1);
   });
 
-  it('bounds the field lookup by a remaining deadline shorter than 2,000 ms', async () => {
+  it('bounds the sample-row lookup by a remaining deadline shorter than 2,000 ms', async () => {
     vi.useFakeTimers();
     let stopped = false;
     fetchMock.mockImplementation(
       routeFetch([
         [CATALOG_URL, () => catalogResponse()],
         [
-          endpoint(DDS, 2),
-          () =>
-            new Promise((resolve) => {
-              setTimeout(() => resolve(jsonResponse(400, ERROR_BODIES.selectUnknownField)), 600);
-            }),
-        ],
-        [
-          FIELDS_URL,
+          sampleUrl(DDS, 2),
           (_url, options) =>
             new Promise((_resolve, reject) => {
               options?.signal?.addEventListener(
@@ -1617,6 +1968,13 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
                 },
                 { once: true },
               );
+            }),
+        ],
+        [
+          endpoint(DDS, 2),
+          () =>
+            new Promise((resolve) => {
+              setTimeout(() => resolve(jsonResponse(400, ERROR_BODIES.selectUnknownField)), 600);
             }),
         ],
       ]),
@@ -1638,10 +1996,10 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
     expect(stopped).toBe(true);
     expect(error.code).toBe(JsonRpcErrorCode.ValidationError);
     expect(error.data).not.toHaveProperty('availableFields');
-    expect(fieldLookupUrls()).toHaveLength(1);
+    expect(sampleLookupUrls(DDS, 2)).toHaveLength(1);
   });
 
-  it('skips the field lookup with zero requests when remaining deadline is <= 1 ms', async () => {
+  it('skips the sample-row lookup with zero requests when remaining deadline is <= 1 ms', async () => {
     const start = Date.now();
     const now = vi.spyOn(Date, 'now').mockReturnValue(start);
     try {
@@ -1656,22 +2014,23 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
       );
       expect(error.code).toBe(JsonRpcErrorCode.ValidationError);
       expect(error.data).not.toHaveProperty('availableFields');
-      expect(fieldLookupUrls()).toHaveLength(0);
+      expect(sampleLookupUrls(DDS, 2)).toHaveLength(0);
       expect(calledUrls(fetchMock)).toHaveLength(2);
     } finally {
       now.mockRestore();
     }
   });
 
-  it('skips the field lookup and rejects as cancelled when ctx.signal aborts before lookup starts', async () => {
+  it('skips the sample-row lookup and rejects with the exact cancellation reason when ctx.signal aborts before lookup starts', async () => {
     const controller = new AbortController();
+    const reason = new DOMException('Caller cancelled', 'AbortError');
     fetchMock.mockImplementation(
       routeFetch([
         [CATALOG_URL, () => catalogResponse()],
         [
           endpoint(DDS, 2),
           () => {
-            controller.abort();
+            controller.abort(reason);
             return jsonResponse(400, ERROR_BODIES.selectUnknownField);
           },
         ],
@@ -1684,18 +2043,59 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
     });
     const error = await rejection(svc.fetchDataset(DDS, { select: 'bogusField', top: 1 }, ctx));
     expect(error.code).toBe(JsonRpcErrorCode.RequestCancelled);
-    expect(fieldLookupUrls()).toHaveLength(0);
+    expect(error.message).toBe('Caller cancelled');
+    expect(error.cause).toBe(reason);
+    expect(sampleLookupUrls(DDS, 2)).toHaveLength(0);
   });
 
-  it('rethrows caller cancellation during field lookup instead of degrading', async () => {
+  it('rethrows caller cancellation during sample-row lookup with exact abort reason on fetch signal and error', async () => {
     const controller = new AbortController();
+    const reason = new DOMException('Caller cancelled', 'AbortError');
+    let fetchAbortReason: unknown;
+    fetchMock.mockImplementation(
+      routeFetch([
+        [CATALOG_URL, () => catalogResponse()],
+        [
+          sampleUrl(DDS, 2),
+          (_url, options) =>
+            new Promise((_resolve, reject) => {
+              options?.signal?.addEventListener(
+                'abort',
+                () => {
+                  fetchAbortReason = options.signal?.reason;
+                  reject(options.signal?.reason);
+                },
+                { once: true },
+              );
+            }),
+        ],
+        [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
+      ]),
+    );
+
+    const ctx = createMockContext({
+      errors: femaQueryDataset.errors,
+      signal: controller.signal,
+    });
+    const pending = rejection(svc.fetchDataset(DDS, { select: 'bogusField', top: 1 }, ctx));
+    await vi.waitFor(() => expect(sampleLookupUrls(DDS, 2)).toHaveLength(1));
+    controller.abort(reason);
+    const error = await pending;
+    expect(fetchAbortReason).toBe(reason);
+    expect(error.code).toBe(JsonRpcErrorCode.RequestCancelled);
+    expect(error.message).toBe('Caller cancelled');
+    expect(error.cause).toBe(reason);
+  });
+
+  it('rethrows TimeoutError caller cancellation during sample-row lookup as RequestCancelled', async () => {
+    const controller = new AbortController();
+    const reason = new DOMException('cancelled', 'TimeoutError');
     let stopped = false;
     fetchMock.mockImplementation(
       routeFetch([
         [CATALOG_URL, () => catalogResponse()],
-        [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
         [
-          FIELDS_URL,
+          sampleUrl(DDS, 2),
           (_url, options) =>
             new Promise((_resolve, reject) => {
               options?.signal?.addEventListener(
@@ -1708,6 +2108,7 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
               );
             }),
         ],
+        [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
       ]),
     );
 
@@ -1716,23 +2117,22 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
       signal: controller.signal,
     });
     const pending = rejection(svc.fetchDataset(DDS, { select: 'bogusField', top: 1 }, ctx));
-    // Wait until the field lookup request is in flight.
-    await vi.waitFor(() => expect(fieldLookupUrls()).toHaveLength(1));
-    controller.abort(new DOMException('cancelled', 'TimeoutError'));
+    await vi.waitFor(() => expect(sampleLookupUrls(DDS, 2)).toHaveLength(1));
+    controller.abort(reason);
     const error = await pending;
     expect(stopped).toBe(true);
     expect(error.code).toBe(JsonRpcErrorCode.RequestCancelled);
+    expect(error.cause).toBe(reason);
   });
 
-  it('does not abort a sibling caller field lookup when one caller cancels', async () => {
+  it('does not abort a sibling caller sample-row lookup when one caller cancels', async () => {
     const secondLookup = Promise.withResolvers<Response>();
     let lookupIndex = 0;
     fetchMock.mockImplementation(
       routeFetch([
         [CATALOG_URL, () => catalogResponse()],
-        [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
         [
-          FIELDS_URL,
+          sampleUrl(DDS, 2),
           (_url, options) => {
             lookupIndex++;
             if (lookupIndex === 1) {
@@ -1745,6 +2145,7 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
             return secondLookup.promise;
           },
         ],
+        [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
       ]),
     );
 
@@ -1754,12 +2155,12 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
 
     const reqA = rejection(svc.fetchDataset(DDS, { select: 'bogusField', top: 1 }, ctxA));
     const reqB = rejection(svc.fetchDataset(DDS, { select: 'bogusField', top: 1 }, ctxB));
-    await vi.waitFor(() => expect(fieldLookupUrls()).toHaveLength(2));
+    await vi.waitFor(() => expect(sampleLookupUrls(DDS, 2)).toHaveLength(2));
 
     callerA.abort();
     expect((await reqA).code).toBe(JsonRpcErrorCode.RequestCancelled);
 
-    secondLookup.resolve(fieldsResponse(DDS_FIELDS_RAW));
+    secondLookup.resolve(sampleResponse(DDS, [DDS_SAMPLE_ROW]));
     const errB = await reqB;
     expect(errB.code).toBe(JsonRpcErrorCode.ValidationError);
     expect(errB.data?.availableFields).toEqual(DDS_FIELDS_SORTED);
@@ -1771,14 +2172,15 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
     fetchMock.mockImplementation(
       routeFetch([
         [CATALOG_URL, () => catalogResponse()],
-        [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
         [
-          FIELDS_URL,
+          sampleUrl(DDS, 2),
           () =>
-            fieldsResponse(
-              generation === 1 ? [{ name: 'state' }] : [{ name: 'state' }, { name: 'newField' }],
+            sampleResponse(
+              DDS,
+              generation === 1 ? [{ state: 'TX' }] : [{ state: 'TX', newField: 1 }],
             ),
         ],
+        [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
       ]),
     );
 
@@ -1786,7 +2188,7 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
       svc.fetchDataset(DDS, { select: 'bogusField', top: 1 }, queryCtx()),
     );
     expect(first.data?.availableFields).toEqual(['state']);
-    expect(fieldLookupUrls()).toHaveLength(1);
+    expect(sampleLookupUrls(DDS, 2)).toHaveLength(1);
 
     // Past the 6-hour catalog TTL: catalog refreshes and clears the field cache.
     generation = 2;
@@ -1795,7 +2197,7 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
       svc.fetchDataset(DDS, { select: 'bogusField', top: 1 }, queryCtx()),
     );
     expect(second.data?.availableFields).toEqual(['newField', 'state']);
-    expect(fieldLookupUrls()).toHaveLength(2);
+    expect(sampleLookupUrls(DDS, 2)).toHaveLength(2);
   });
 
   it('preserves cached field lists when a catalog refresh fails and falls back to the previous catalog', async () => {
@@ -1803,15 +2205,15 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
     fetchMock.mockImplementation(
       routeFetch([
         [CATALOG_URL, () => catalogResponse()],
+        [sampleUrl(DDS, 2), () => sampleResponse(DDS, [DDS_SAMPLE_ROW])],
         [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
-        [FIELDS_URL, () => fieldsResponse(DDS_FIELDS_RAW)],
       ]),
     );
     const first = await rejection(
       svc.fetchDataset(DDS, { select: 'bogusField', top: 1 }, queryCtx()),
     );
     expect(first.data?.availableFields).toEqual(DDS_FIELDS_SORTED);
-    expect(fieldLookupUrls()).toHaveLength(1);
+    expect(sampleLookupUrls(DDS, 2)).toHaveLength(1);
 
     vi.advanceTimersByTime(6 * 60 * 60 * 1000 + 1);
     fetchMock.mockImplementation(
@@ -1824,6 +2226,6 @@ describe('fetchDataset — unknown-field schema lookup (#81)', () => {
       svc.fetchDataset(DDS, { select: 'bogusField', top: 1 }, queryCtx()),
     );
     expect(second.data?.availableFields).toEqual(DDS_FIELDS_SORTED);
-    expect(fieldLookupUrls()).toHaveLength(1);
+    expect(sampleLookupUrls(DDS, 2)).toHaveLength(1);
   });
 });

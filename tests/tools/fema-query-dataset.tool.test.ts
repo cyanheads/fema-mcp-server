@@ -650,7 +650,7 @@ describe('fema_query_dataset — DataCanvas (#72)', () => {
         canvas_id: instance.canvasId,
         canvas_tables: [{ dataset: DDS, staged_count: 3, truncated: false }],
       });
-      expect(contentText(result)).toContain(instance.canvasId);
+      expect(renderedText(contentText(result)).join('\n')).toContain(instance.canvasId);
       expect(contentText(result)).toContain('**Staged rows:** 3');
       expect(contentText(result)).not.toContain('stage: true');
       expect(await instance.describe()).toHaveLength(1);
@@ -1427,18 +1427,110 @@ describe('fema_query_dataset — retired and deprecated dataset versions (#51)',
   });
 });
 
-describe('fema_query_dataset — unknown-field schema listing (#81)', () => {
-  const FIELDS_URL = endpoint('OpenFemaDataSetFields', 1);
+describe('fema_query_dataset — unknown-field sample-row listing (#81, #84)', () => {
+  const IPAWS = 'IpawsArchivedAlerts';
+  const FEMA_REGIONS = 'FemaRegions';
+  const EXTENDED_CATALOG = [
+    ...CATALOG_ROWS,
+    {
+      name: IPAWS,
+      version: 1,
+      webService: 'https://www.fema.gov/api/open/v1/IpawsArchivedAlerts',
+    },
+    {
+      name: FEMA_REGIONS,
+      version: 2,
+      webService: 'https://www.fema.gov/api/open/v2/FemaRegions',
+    },
+  ];
   const DDS_FIELDS = ['declarationDate', 'disasterNumber', 'state'];
-  const fieldsEnvelope = (names: string[]) =>
-    envelopeResponse(
-      'OpenFemaDataSetFields',
-      names.map((name) => ({ name })),
-      names.length,
-      'v1',
-    );
+  const sampleUrl = (entity: string, version: number) => `${endpoint(entity, version)}%24top=1`;
+  const sampleEnvelope = (entity: string, row: Record<string, unknown>, version = 'v2') =>
+    envelopeResponse(entity, [row], 0, version);
 
-  it('documents DataSetFields with openFemaDataSet and datasetVersion in tool description', () => {
+  const IPAWS_ROW = {
+    originalMessage: '<alert/>',
+    identifier: 'urn:oid:2.49.0.1.840.0.1',
+    sender: 'w-nws.webmaster@noaa.gov',
+    sent: '2021-12-30T14:58:00.000Z',
+    status: 'Actual',
+    msgType: 'Cancel',
+    source: null,
+    scope: 'Public',
+    restriction: null,
+    addresses: null,
+    code: ['IPAWSv1.0'],
+    note: null,
+    searchGeometry: null,
+    incidents: null,
+    cogId: 200032,
+    id: '8598c5d4-0ec4-4c3a-b8ef-c741399047dd',
+    xmlns: 'urn:oasis:names:tc:emergency:cap:1.2',
+    info: [{ event: 'Freeze Warning', severity: 'Minor', eventCode: [{ value: 'FZW' }] }],
+  };
+  const IPAWS_FIELDS = Object.keys(IPAWS_ROW).sort();
+
+  const DATASETS_ROW = {
+    identifier: 'openfema-39',
+    name: 'NfipCommunityStatusBook',
+    title: 'NFIP Community Status Book',
+    description: 'Community status book.',
+    webService: 'https://www.fema.gov/api/open/v1/NfipCommunityStatusBook',
+    dataDictionary: 'https://www.fema.gov/openfema-data-page/nfip-community-status-book-v1',
+    keyword: ['NFIP'],
+    modified: '2026-07-28T00:00:00.000Z',
+    publisher: 'FEMA/Resilience/FIMA',
+    contactPoint: 'OpenFEMA',
+    mbox: 'openfema@fema.gov',
+    accessLevel: 'public',
+    landingPage: 'https://www.fema.gov/floodplain-management',
+    temporal: '1968-01-01/',
+    api: true,
+    version: 1,
+    bureauCode: ['024:70'],
+    programCode: ['024:039'],
+    accessLevelComment: null,
+    license: null,
+    spatial: null,
+    theme: 'National Flood Insurance Program',
+    dataQuality: 'true',
+    accrualPeriodicity: 'R/P1D',
+    language: 'en-US',
+    primaryITInvestmentUII: null,
+    references: null,
+    issued: '1968-01-01T00:00:00.000Z',
+    systemOfRecords: null,
+    recordCount: 25144,
+    depDate: null,
+    depApiMessage: null,
+    depWebMessage: null,
+    depNewURL: null,
+    hash: '0d6f032c9a7a76de97bb510ad0374904e7793775',
+    lastRefresh: '2026-12-14T17:21:45.226Z',
+    id: 'f4cc7448-a10f-4ac9-8f96-f43bfa9f3d22',
+    lastDataSetRefresh: '2026-12-28T18:48:24.104Z',
+    distribution: [{ format: 'csv', accessURL: 'https://example.test/a.csv', datasetSize: 'tiny' }],
+  };
+  const DATASETS_FIELDS = Object.keys(DATASETS_ROW).sort();
+
+  const FEMA_REGIONS_ROW = {
+    name: 'Region 1',
+    region: 1,
+    address: '99 High Street',
+    city: 'Boston',
+    state: 'MA',
+    zipCode: '02110',
+    states: ['CT', 'MA'],
+    loc: { type: 'Point', coordinates: [-71.055, 42.354] },
+    regionGeometry: { type: 'MultiPolygon', coordinates: [] },
+    lastRefresh: '2026-12-14T17:21:45.258Z',
+    hash: 'abc123',
+    id: 'region-1-id',
+  };
+  const FEMA_REGIONS_FIELDS = Object.keys(FEMA_REGIONS_ROW).sort();
+
+  it('documents limit: 1 sample-row inspection and DataSetFields caveat in tool description', () => {
+    expect(femaQueryDataset.description).toContain('limit: 1');
     expect(femaQueryDataset.description).toContain('DataSetFields');
     expect(femaQueryDataset.description).toContain('openFemaDataSet');
     expect(femaQueryDataset.description).toContain('datasetVersion');
@@ -1479,15 +1571,15 @@ describe('fema_query_dataset — unknown-field schema listing (#81)', () => {
       fetchMock.mockImplementation(
         routeFetch([
           [CATALOG_URL, () => catalogResponse()],
+          [sampleUrl(DDS, 2), () => sampleEnvelope(DDS, DDS_ROW)],
           [endpoint(DDS, 2), () => jsonResponse(400, body)],
-          [FIELDS_URL, () => fieldsEnvelope(['state', 'disasterNumber', 'declarationDate'])],
         ]),
       );
 
       const result = await runToolContract(femaQueryDataset, { dataset: DDS, ...input, limit: 1 });
       expect(result.isError).toBe(true);
       const error = errorOf(result) as ErrorEnvelope & { data: { availableFields?: string[] } };
-      const text = contentText(result);
+      const text = renderedText(contentText(result)).join('\n');
       expect(error.code).toBe(JsonRpcErrorCode.ValidationError);
       expect(error.data.reason).toBe(reason);
       expect(error.data.code).toBe(code);
@@ -1498,56 +1590,281 @@ describe('fema_query_dataset — unknown-field schema listing (#81)', () => {
       expect(error.data.recovery?.hint).toContain('available fields listed above');
       expect(text).toContain(error.data.recovery?.hint ?? '');
       expect(text).not.toContain('limit 1');
+      expect(text).not.toContain('limit: 1');
       if (reason === 'invalid_filter') {
         expect(error.data.recovery?.hint).toContain("state eq 'TX', not state eq TX");
       }
 
-      // Repeat call on the same dataset uses the cached fields (0 extra OpenFemaDataSetFields calls).
+      // Repeat call on the same dataset uses the cached fields (0 extra sample-row calls).
       const repeat = await runToolContract(femaQueryDataset, { dataset: DDS, ...input, limit: 1 });
       const repeatError = errorOf(repeat) as ErrorEnvelope & {
         data: { availableFields?: string[] };
       };
       expect(repeatError.data.availableFields).toEqual(DDS_FIELDS);
-      expect(calledUrls(fetchMock).filter((u) => u.startsWith(FIELDS_URL))).toHaveLength(1);
+      expect(calledUrls(fetchMock).filter((u) => u === sampleUrl(DDS, 2))).toHaveLength(1);
     },
   );
 
-  it('maps OpenFemaDataSets alias to DataSets v1 on both surfaces', async () => {
+  it('surfaces IpawsArchivedAlerts filter eventCode and orderby "info desc" rejections accurately on both surfaces', async () => {
+    fetchMock.mockImplementation(
+      routeFetch([
+        [CATALOG_URL, () => catalogResponse(EXTENDED_CATALOG)],
+        [sampleUrl(IPAWS, 1), () => sampleEnvelope(IPAWS, IPAWS_ROW, 'v1')],
+        [
+          `${endpoint(IPAWS, 1)}%24inlinecount=allpages&%24filter=eventCode`,
+          () =>
+            jsonResponse(400, {
+              error: [
+                {
+                  name: 'OData Query Parser Error',
+                  code: 'OF_OQP_002',
+                  type: '$filter criteria error',
+                  message:
+                    'Field "eventCode" not found in the model path IpawsArchivedAlerts.  Please check that the fields are valid.',
+                },
+              ],
+            }),
+        ],
+        [
+          `${endpoint(IPAWS, 1)}%24inlinecount=allpages&%24orderby=info`,
+          () =>
+            jsonResponse(400, {
+              error: [
+                {
+                  name: 'OData Query Parser Error',
+                  code: 'OF_OQP_001',
+                  type: '$orderby criteria error',
+                  message:
+                    'Field "info" not found in the data model.  Please check to ensure the fields are valid.',
+                },
+              ],
+            }),
+        ],
+        [
+          `${endpoint(IPAWS, 1)}%24inlinecount=allpages&%24select=id%2Cseverity`,
+          () =>
+            jsonResponse(400, {
+              error: [
+                {
+                  name: 'OData Query Parser Error',
+                  code: 'OF_OQP_003',
+                  type: '$select criteria error',
+                  message:
+                    'Criteria includes field "severity" not found in the data model.  Please check to ensure the fields are valid.',
+                },
+              ],
+            }),
+        ],
+      ]),
+    );
+
+    const filterResult = await runToolContract(femaQueryDataset, {
+      dataset: IPAWS,
+      filter: "eventCode eq 'TOR'",
+      limit: 1,
+    });
+    const filterError = errorOf(filterResult) as ErrorEnvelope & {
+      data: { availableFields?: string[] };
+    };
+    const filterText = renderedText(contentText(filterResult)).join('\n');
+    expect(filterError.data.reason).toBe('invalid_filter');
+    expect(filterError.data.availableFields).toEqual(IPAWS_FIELDS);
+    expect(filterError.data.availableFields).not.toContain('eventCode');
+    expect(filterError.data.availableFields).not.toContain('references');
+    expect(filterText).toContain(`Available fields (18): ${IPAWS_FIELDS.join(', ')}.`);
+    expect(filterError.data.recovery?.hint).not.toContain('limit: 1');
+
+    const orderbyResult = await runToolContract(femaQueryDataset, {
+      dataset: IPAWS,
+      orderby: 'info desc',
+      limit: 1,
+    });
+    const orderbyError = errorOf(orderbyResult) as ErrorEnvelope & {
+      data: { availableFields?: string[] };
+    };
+    const orderbyText = renderedText(contentText(orderbyResult)).join('\n');
+    const withoutInfo = IPAWS_FIELDS.filter((name) => name !== 'info');
+    expect(orderbyError.data.reason).toBe('invalid_orderby');
+    expect(orderbyError.data.availableFields).toEqual(withoutInfo);
+    expect(orderbyError.data.availableFields).not.toContain('info');
+    expect(orderbyText).toContain(`Available fields (17): ${withoutInfo.join(', ')}.`);
+    expect(orderbyError.data.recovery?.hint).toContain('limit: 1');
+    expect(orderbyText).toContain('limit: 1');
+
+    // Subsequent select error gets all 18 keys (cache unmutated) with 0 extra sample-row lookups.
+    const selectResult = await runToolContract(femaQueryDataset, {
+      dataset: IPAWS,
+      select: 'id,severity',
+      limit: 1,
+    });
+    const selectError = errorOf(selectResult) as ErrorEnvelope & {
+      data: { availableFields?: string[] };
+    };
+    expect(selectError.data.availableFields).toEqual(IPAWS_FIELDS);
+    expect(selectError.data.availableFields).toContain('info');
+    expect(renderedText(contentText(selectResult)).join('\n')).toContain(
+      `Available fields (18): ${IPAWS_FIELDS.join(', ')}.`,
+    );
+    expect(calledUrls(fetchMock).filter((u) => u === sampleUrl(IPAWS, 1))).toHaveLength(1);
+  });
+
+  it('lists 39 DataSets keys with distribution on both surfaces and shares cache across OpenFemaDataSets', async () => {
     fetchMock.mockImplementation(
       routeFetch([
         [
-          `${endpoint('OpenFemaDataSets', 1)}%24inlinecount=allpages&%24select=bogusField`,
-          () => jsonResponse(400, ERROR_BODIES.selectUnknownField),
+          sampleUrl('OpenFemaDataSets', 1),
+          () => sampleEnvelope('OpenFemaDataSets', DATASETS_ROW, 'v1'),
         ],
         [
-          FIELDS_URL,
-          (url) => {
-            expect(new URL(url).searchParams.get('$filter')).toBe(
-              "openFemaDataSet eq 'DataSets' and datasetVersion eq 1",
-            );
-            return fieldsEnvelope(['title', 'name', 'identifier']);
-          },
+          `${endpoint('OpenFemaDataSets', 1)}%24inlinecount=allpages&%24select=accessURL`,
+          () =>
+            jsonResponse(400, {
+              error: [
+                {
+                  name: 'OData Query Parser Error',
+                  code: 'OF_OQP_003',
+                  type: '$select criteria error',
+                  message:
+                    'Criteria includes field "accessURL" not found in the data model.  Please check to ensure the fields are valid.',
+                },
+              ],
+            }),
+        ],
+        [
+          `${endpoint('DataSets', 1)}%24inlinecount=allpages&%24select=format`,
+          () =>
+            jsonResponse(400, {
+              error: [
+                {
+                  name: 'OData Query Parser Error',
+                  code: 'OF_OQP_003',
+                  type: '$select criteria error',
+                  message:
+                    'Criteria includes field "format" not found in the data model.  Please check to ensure the fields are valid.',
+                },
+              ],
+            }),
         ],
         [CATALOG_URL, () => catalogResponse()],
       ]),
     );
     const result = await runToolContract(femaQueryDataset, {
       dataset: 'OpenFemaDataSets',
+      select: 'accessURL',
+      limit: 1,
+    });
+    const error = errorOf(result) as ErrorEnvelope & { data: { availableFields?: string[] } };
+    expect(error.data.availableFields).toEqual(DATASETS_FIELDS);
+    expect(error.data.availableFields).toContain('distribution');
+    expect(error.data.availableFields).not.toContain('accessURL');
+    expect(renderedText(contentText(result)).join('\n')).toContain(
+      `Available fields (39): ${DATASETS_FIELDS.join(', ')}.`,
+    );
+
+    const aliasResult = await runToolContract(femaQueryDataset, {
+      dataset: 'DataSets',
+      select: 'format',
+      limit: 1,
+    });
+    const aliasError = errorOf(aliasResult) as ErrorEnvelope & {
+      data: { availableFields?: string[] };
+    };
+    expect(aliasError.data.availableFields).toEqual(DATASETS_FIELDS);
+    expect(calledUrls(fetchMock).filter((u) => u === sampleUrl('DataSets', 1))).toHaveLength(0);
+    expect(
+      calledUrls(fetchMock).filter((u) => u === sampleUrl('OpenFemaDataSets', 1)),
+    ).toHaveLength(1);
+  });
+
+  it('retains FemaRegions loc and regionGeometry on both surfaces', async () => {
+    fetchMock.mockImplementation(
+      routeFetch([
+        [CATALOG_URL, () => catalogResponse(EXTENDED_CATALOG)],
+        [sampleUrl(FEMA_REGIONS, 2), () => sampleEnvelope(FEMA_REGIONS, FEMA_REGIONS_ROW, 'v2')],
+        [endpoint(FEMA_REGIONS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
+      ]),
+    );
+    const result = await runToolContract(femaQueryDataset, {
+      dataset: FEMA_REGIONS,
       select: 'bogusField',
       limit: 1,
     });
     const error = errorOf(result) as ErrorEnvelope & { data: { availableFields?: string[] } };
-    expect(error.data.availableFields).toEqual(['identifier', 'name', 'title']);
-    expect(contentText(result)).toContain('Available fields (3): identifier, name, title.');
+    expect(error.data.availableFields).toEqual(FEMA_REGIONS_FIELDS);
+    const text = renderedText(contentText(result)).join('\n');
+    expect(text).toContain('loc');
+    expect(text).toContain('regionGeometry');
   });
 
-  it('preserves Markdown-active field names literally on both surfaces', async () => {
-    const weird = ['*star*', '<b>tag</b>', 'plain'];
+  it('lists 16 DataSetFields keys including srid on both surfaces without recursion', async () => {
+    const fieldsRow = {
+      datasetId: 'openfema-95',
+      openFemaDataSet: 'NfipClaims',
+      datasetVersion: 3,
+      name: 'asOfDate',
+      title: 'As of Date',
+      description: 'Effective date.',
+      type: 'datetime',
+      sortOrder: 2,
+      isSearchable: true,
+      isNestedObject: false,
+      isNullable: true,
+      primaryKey: false,
+      id: 'd2815d75-f529-4c5d-be03-758e8342173a',
+      lastRefresh: '2026-12-14T17:21:45.258Z',
+      hash: 'ad60120cdc07ab96e0c8ab70785889a3abd26ed2',
+      srid: null,
+    };
+    const expected = Object.keys(fieldsRow).sort();
     fetchMock.mockImplementation(
       routeFetch([
         [CATALOG_URL, () => catalogResponse()],
-        [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
-        [FIELDS_URL, () => fieldsEnvelope(weird)],
+        [sampleUrl('DataSetFields', 1), () => sampleEnvelope('DataSetFields', fieldsRow, 'v1')],
+        [
+          `${endpoint('DataSetFields', 1)}%24inlinecount=allpages&%24select=bogusField`,
+          () => jsonResponse(400, ERROR_BODIES.selectUnknownField),
+        ],
+      ]),
+    );
+    const result = await runToolContract(femaQueryDataset, {
+      dataset: 'DataSetFields',
+      select: 'bogusField',
+      limit: 1,
+    });
+    const error = errorOf(result) as ErrorEnvelope & { data: { availableFields?: string[] } };
+    expect(error.data.availableFields).toEqual(expected);
+    expect(error.data.availableFields).toHaveLength(16);
+    expect(error.data.availableFields).toContain('srid');
+    expect(renderedText(contentText(result)).join('\n')).toContain(
+      `Available fields (16): ${expected.join(', ')}.`,
+    );
+    expect(calledUrls(fetchMock)).toHaveLength(3);
+  });
+
+  it('preserves Markdown-active field names literally on both surfaces (including rejected sampled keys)', async () => {
+    const weirdRow = { '*star*': 1, '<b>tag</b>': 2, plain: 3 };
+    fetchMock.mockImplementation(
+      routeFetch([
+        [CATALOG_URL, () => catalogResponse()],
+        [sampleUrl(DDS, 2), () => sampleEnvelope(DDS, weirdRow)],
+        [
+          `${endpoint(DDS, 2)}%24inlinecount=allpages&%24select=bogusField`,
+          () => jsonResponse(400, ERROR_BODIES.selectUnknownField),
+        ],
+        [
+          `${endpoint(DDS, 2)}%24inlinecount=allpages&%24orderby=${encodeURIComponent('*star*')}`,
+          () =>
+            jsonResponse(400, {
+              error: [
+                {
+                  name: 'OData Query Parser Error',
+                  code: 'OF_OQP_001',
+                  type: '$orderby criteria error',
+                  message: 'Field "*star*" not found in the data model.',
+                },
+              ],
+            }),
+        ],
       ]),
     );
     const result = await runToolContract(femaQueryDataset, {
@@ -1556,17 +1873,30 @@ describe('fema_query_dataset — unknown-field schema listing (#81)', () => {
       limit: 1,
     });
     const error = errorOf(result) as ErrorEnvelope & { data: { availableFields?: string[] } };
-    expect(error.data.availableFields).toEqual([...weird].sort());
+    expect(error.data.availableFields).toEqual(['*star*', '<b>tag</b>', 'plain']);
     const rendered = renderedText(contentText(result)).join('\n');
-    for (const name of weird) expect(rendered).toContain(name);
+    for (const name of ['*star*', '<b>tag</b>', 'plain']) expect(rendered).toContain(name);
+
+    const rejectedSampled = await runToolContract(femaQueryDataset, {
+      dataset: DDS,
+      orderby: '*star* desc',
+      limit: 1,
+    });
+    const rejectedError = errorOf(rejectedSampled) as ErrorEnvelope & {
+      data: { availableFields?: string[] };
+    };
+    expect(rejectedError.data.availableFields).toEqual(['<b>tag</b>', 'plain']);
+    const rejectedRendered = renderedText(contentText(rejectedSampled)).join('\n');
+    expect(rejectedRendered).toContain('*star*');
+    expect(rejectedRendered).toContain('limit: 1');
   });
 
-  it('degrades to static contract recovery when field-catalog lookup fails', async () => {
+  it('degrades to static contract recovery when sample-row lookup fails', async () => {
     fetchMock.mockImplementation(
       routeFetch([
         [CATALOG_URL, () => catalogResponse()],
+        [sampleUrl(DDS, 2), () => new Response('down', { status: 500 })],
         [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
-        [FIELDS_URL, () => new Response('down', { status: 500 })],
       ]),
     );
     const result = await runToolContract(femaQueryDataset, {
@@ -1577,15 +1907,15 @@ describe('fema_query_dataset — unknown-field schema listing (#81)', () => {
     const error = errorOf(result) as ErrorEnvelope & { data: { availableFields?: string[] } };
     expect(error.data).not.toHaveProperty('availableFields');
     expect(error.data.recovery?.hint).toBe(recovery('invalid_select'));
-    expect(contentText(result)).toContain(recovery('invalid_select'));
+    expect(renderedText(contentText(result)).join('\n')).toContain(recovery('invalid_select'));
   });
 
-  it('triggers zero OpenFemaDataSetFields requests on non-unknown-field 400s', async () => {
+  it('triggers zero sample-row lookups on non-unknown-field 400s', async () => {
     fetchMock.mockImplementation(
       routeFetch([
         [CATALOG_URL, () => catalogResponse()],
+        [sampleUrl(DDS, 2), () => sampleEnvelope(DDS, DDS_ROW)],
         [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.filterFyDeclaredOverflow)],
-        [FIELDS_URL, () => fieldsEnvelope(DDS_FIELDS)],
       ]),
     );
     const result = await runToolContract(femaQueryDataset, {
@@ -1596,24 +1926,31 @@ describe('fema_query_dataset — unknown-field schema listing (#81)', () => {
     const error = errorOf(result) as ErrorEnvelope & { data: { availableFields?: string[] } };
     expect(error.data.reason).toBe('invalid_filter');
     expect(error.data).not.toHaveProperty('availableFields');
-    expect(calledUrls(fetchMock).filter((u) => u.startsWith(FIELDS_URL))).toHaveLength(0);
+    expect(calledUrls(fetchMock).filter((u) => u === sampleUrl(DDS, 2))).toHaveLength(0);
   });
 
-  it('surfaces caller cancellation during field lookup as RequestCancelled', async () => {
+  it('surfaces caller cancellation during sample-row lookup as RequestCancelled with exact reason', async () => {
     const controller = new AbortController();
+    const reason = new DOMException('Caller cancelled', 'AbortError');
+    let fetchAbortReason: unknown;
     fetchMock.mockImplementation(
       routeFetch([
         [CATALOG_URL, () => catalogResponse()],
-        [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
         [
-          FIELDS_URL,
+          sampleUrl(DDS, 2),
           (_url, options) =>
             new Promise((_resolve, reject) => {
-              options?.signal?.addEventListener('abort', () => reject(options.signal?.reason), {
-                once: true,
-              });
+              options?.signal?.addEventListener(
+                'abort',
+                () => {
+                  fetchAbortReason = options.signal?.reason;
+                  reject(options.signal?.reason);
+                },
+                { once: true },
+              );
             }),
         ],
+        [endpoint(DDS, 2), () => jsonResponse(400, ERROR_BODIES.selectUnknownField)],
       ]),
     );
 
@@ -1623,10 +1960,13 @@ describe('fema_query_dataset — unknown-field schema listing (#81)', () => {
       { context: { signal: controller.signal } },
     );
     await vi.waitFor(() =>
-      expect(calledUrls(fetchMock).filter((u) => u.startsWith(FIELDS_URL))).toHaveLength(1),
+      expect(calledUrls(fetchMock).filter((u) => u === sampleUrl(DDS, 2))).toHaveLength(1),
     );
-    controller.abort();
+    controller.abort(reason);
     const result = await pending;
+    expect(fetchAbortReason).toBe(reason);
     expect(errorOf(result).code).toBe(JsonRpcErrorCode.RequestCancelled);
+    expect(errorOf(result).message).toBe('Caller cancelled');
+    expect(renderedText(contentText(result)).join('\n')).toContain('Caller cancelled');
   });
 });
