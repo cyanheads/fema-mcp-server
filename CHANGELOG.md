@@ -2,6 +2,10 @@
 
 All notable changes to this project. Each entry links to its full per-version file in [changelog/](changelog/).
 
+## [0.9.0](changelog/0.9.x/0.9.0.md) — 2026-12-28 · ⚠️ Breaking
+
+Add fema_get_flood_zone for NFHL lookups, surface IA deadlines and open Disaster Recovery Centers on disaster tools, fix unknown-field hints and county punctuation/Saint folding, and adopt mcp-ts-core 0.13.29 (breaking SQL-gate narrowing) and Bun 1.5.0.
+
 ## [0.8.1](changelog/0.8.x/0.8.1.md) — 2026-12-26
 
 County filters now fold accents, punctuation, dashes, and Saint/USVI variants with NFIP close-match suggestions; fema_query_dataset lists valid fields on unknown-field errors and four tools accept common input aliases.
