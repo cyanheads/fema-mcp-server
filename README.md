@@ -130,7 +130,7 @@ County filters across declarations, housing, and PA ignore accents, periods, str
 
 ### `fema_dataframe_query` <sub>tool</sub>
 
-- Pass `canvas_id` and one read-only statement in `sql`. The exact legacy key `query` still works. Send only one key. Migrate spellings such as `Query` and `q-uery` to `sql`.
+- Pass `canvas_id` and one read-only statement in `sql`. The legacy alias `query` (and unambiguous case/separator variants) still works; send only one key.
 - Use `SELECT` to query staged data or `SHOW <table>` to inspect its schema. Constant `range()` and `generate_series()` can supply a series for gap-filling.
 - DuckDB 2 raises `sql_execution_error` for integer division or remainder by zero. Use `TRY(a // b)` or `TRY(a % b)` for a `NULL` result.
 - Rows are capped at the canvas row limit and 100,000 characters; `truncated`/`shown` and OFFSET guidance appear when the result is cut. Errors: `canvas_unavailable`, `canvas_not_found`, `missing_table`, `invalid_sql`, `non_select_statement`, `multi_statement`, `denied_function`, `plan_operator_not_allowed`, `sql_read_only`, `sql_execution_error` (use `TRY_CAST` or filter incompatible values).
