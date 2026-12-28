@@ -7,6 +7,7 @@ import { femaDataframeDescribe } from '@/mcp-server/tools/definitions/fema-dataf
 import { femaDataframeDrop } from '@/mcp-server/tools/definitions/fema-dataframe-drop.tool.js';
 import { femaDataframeQuery } from '@/mcp-server/tools/definitions/fema-dataframe-query.tool.js';
 import { femaGetDisaster } from '@/mcp-server/tools/definitions/fema-get-disaster.tool.js';
+import { femaGetFloodZone } from '@/mcp-server/tools/definitions/fema-get-flood-zone.tool.js';
 import { femaGetHousingAssistance } from '@/mcp-server/tools/definitions/fema-get-housing-assistance.tool.js';
 import { femaGetPublicAssistance } from '@/mcp-server/tools/definitions/fema-get-public-assistance.tool.js';
 import { femaQueryDataset } from '@/mcp-server/tools/definitions/fema-query-dataset.tool.js';
@@ -37,6 +38,7 @@ describe('literal result rendering (#67)', () => {
       ia_declared: true,
       pa_declared: false,
       hm_declared: false,
+      ia_application_deadline: '*deadline*',
     };
     const area = {
       area: '[area](https://example.com)',
@@ -46,13 +48,28 @@ describe('literal result rendering (#67)', () => {
       fips_state_code: '<',
       fips_county_code: 'b>',
     };
+    const center = {
+      drc_id: 51654,
+      name: '#52 *Winnsboro*',
+      drc_type: '<b>DRC</b>',
+      street_1: '[515] Castroville Rd',
+      city: '&amp; City',
+      county: '*Bexar*',
+      state: 'TX',
+      hours: [{ day: 'monday' as const, open: '08:00', close: '17:00' }],
+      notes: 'Holiday *hours* &amp; notice',
+    };
     const search = femaSearchDisasters.output!.parse({
       declarations: [{ ...declaration, matched_areas: [area] }],
       returned_count: 1,
       total_declarations: 1,
       total_area_rows: 1,
     });
-    const detail = femaGetDisaster.output!.parse({ ...declaration, designated_areas: [area] });
+    const detail = femaGetDisaster.output!.parse({
+      ...declaration,
+      designated_areas: [area],
+      recovery_centers: [center],
+    });
     for (const text of [
       formatText(femaSearchDisasters.format!(search)),
       formatText(femaGetDisaster.format!(detail)),
@@ -63,11 +80,65 @@ describe('literal result rendering (#67)', () => {
         '<b>TX</b>',
         '&amp;',
         'date *literal*',
+        '*deadline*',
         '[area](https://example.com)',
         'FIPS <b>',
       ])
         expect(parsed).toContain(value);
     }
+    const detailParsed = inlineText(formatText(femaGetDisaster.format!(detail))).join('\n');
+    for (const value of [
+      '#52 *Winnsboro*',
+      '<b>DRC</b>',
+      '[515] Castroville Rd',
+      '&amp; City',
+      'Holiday *hours* &amp; notice',
+    ])
+      expect(detailParsed).toContain(value);
+    const multilineDetail = femaGetDisaster.output!.parse({
+      ...declaration,
+      designated_areas: [area],
+      recovery_centers: [{ ...center, notes: 'line1\nline2' }],
+    });
+    expect(jsonFallback(formatText(femaGetDisaster.format!(multilineDetail)))).toEqual(
+      multilineDetail,
+    );
+  });
+  it('wires flood zone fields and multiline JSON fallback (#86)', () => {
+    const zone = femaGetFloodZone.output!.parse({
+      mapped: true,
+      coordinates: { latitude: 26.45, longitude: -81.95 },
+      matched_address: '*1000* [Estero](https://example.com)',
+      flood_zone: '*VE*',
+      zone_subtype: '<b>COASTAL</b> &amp;',
+      in_sfha: true,
+      static_bfe: 13,
+      vertical_datum: '`NAVD88`',
+      length_unit: 'Feet',
+      firm_panel: '*12071C0554G*',
+      panel_effective_date: '2022-11-17',
+      map_revisions: [
+        { case_number: '[19-04]', effective_date: '2020-09-28', status: '*Effective*' },
+      ],
+      community_id: '120673',
+      community_name: '#1 *Fort Myers Beach*',
+    });
+    const parsed = inlineText(formatText(femaGetFloodZone.format!(zone))).join('\n');
+    for (const value of [
+      '*1000* [Estero](https://example.com)',
+      '*VE*',
+      '<b>COASTAL</b> &amp;',
+      '`NAVD88`',
+      '*12071C0554G*',
+      '[19-04]',
+      '*Effective*',
+      '#1 *Fort Myers Beach*',
+    ])
+      expect(parsed).toContain(value);
+    const multilineZone = { ...zone, community_name: 'line1\nline2' };
+    expect(jsonFallback(formatText(femaGetFloodZone.format!(multilineZone)))).toEqual(
+      multilineZone,
+    );
   });
   it('wires housing location strings and NFIP claim/canvas labels', () => {
     const housing = femaGetHousingAssistance.output!.parse({

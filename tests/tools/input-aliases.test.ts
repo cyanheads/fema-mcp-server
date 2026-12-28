@@ -8,10 +8,12 @@ import { JsonRpcErrorCode } from '@cyanheads/mcp-ts-core/errors';
 import type { StorageService } from '@cyanheads/mcp-ts-core/storage';
 import { runToolContract } from '@cyanheads/mcp-ts-core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { femaGetFloodZone } from '@/mcp-server/tools/definitions/fema-get-flood-zone.tool.js';
 import { femaGetHousingAssistance } from '@/mcp-server/tools/definitions/fema-get-housing-assistance.tool.js';
 import { femaQueryDataset } from '@/mcp-server/tools/definitions/fema-query-dataset.tool.js';
 import { femaSearchDisasters } from '@/mcp-server/tools/definitions/fema-search-disasters.tool.js';
 import { femaSearchNfip } from '@/mcp-server/tools/definitions/fema-search-nfip.tool.js';
+import { initNfhlService } from '@/services/nfhl/nfhl-service.js';
 import { initOpenFemaService } from '@/services/openfema/openfema-service.js';
 import {
   CATALOG_URL,
@@ -19,6 +21,7 @@ import {
   catalogResponse,
   endpoint,
   envelopeResponse,
+  jsonResponse,
   routeFetch,
 } from '../helpers/openfema-fixtures.js';
 
@@ -102,10 +105,30 @@ describe('declared inputAliases across tools (#82)', () => {
               'v3',
             ),
         ],
+        [
+          'https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/identify?',
+          () =>
+            jsonResponse(200, {
+              results: [
+                {
+                  layerId: 28,
+                  attributes: {
+                    DFIRM_ID: '48201C',
+                    FLD_ZONE: 'AE',
+                    SFHA_TF: 'T',
+                    STATIC_BFE: '-9999',
+                    DEPTH: '-9999',
+                    VELOCITY: '-9999',
+                  },
+                },
+              ],
+            }),
+        ],
       ]),
     );
     vi.stubGlobal('fetch', fetchMock);
     initOpenFemaService({} as unknown as AppConfig, {} as unknown as StorageService);
+    initNfhlService({} as unknown as AppConfig);
   });
 
   afterEach(() => {
@@ -156,6 +179,11 @@ describe('declared inputAliases across tools (#82)', () => {
         'state',
         'type',
         'zip_code',
+      ]);
+      expect(Object.keys(femaGetFloodZone.input.shape).sort()).toEqual([
+        'address',
+        'latitude',
+        'longitude',
       ]);
     });
   });
@@ -295,6 +323,28 @@ describe('declared inputAliases across tools (#82)', () => {
       expect(JSON.stringify(result.content)).toContain('5 digits');
       expect(fetchMock).not.toHaveBeenCalled();
     });
+
+    it.each([
+      ['lat + lon', { lat: 29.68, lon: -95.47 }],
+      ['lat + lng', { lat: 29.68, lng: -95.47 }],
+      ['mixed lat + longitude', { lat: 29.68, longitude: -95.47 }],
+      ['mixed latitude + lng', { latitude: 29.68, lng: -95.47 }],
+    ] as const)(
+      'fema_get_flood_zone maps %s identically to latitude/longitude',
+      async (_, coords) => {
+        const canonical = await runToolContract<AnyToolDefinition>(femaGetFloodZone, {
+          latitude: 29.68,
+          longitude: -95.47,
+        });
+        const aliased = await runToolContract<AnyToolDefinition>(femaGetFloodZone, coords);
+        expect(aliased.isError).toBeUndefined();
+        expect(aliased.structuredContent).toEqual(canonical.structuredContent);
+        expect(aliased.content).toEqual(canonical.content);
+        const urls = calledUrls(fetchMock);
+        expect(urls).toHaveLength(2);
+        expect(urls[1]).toBe(urls[0]);
+      },
+    );
   });
 
   describe('alias conflicts and exact-match boundaries', () => {
@@ -335,6 +385,18 @@ describe('declared inputAliases across tools (#82)', () => {
         { disaster_number: 4332, zip: '77084', zip_code: '77002' },
         'zip is an alias of zip_code',
       ],
+      [
+        'fema_get_flood_zone lat + latitude',
+        femaGetFloodZone,
+        { lat: 29.68, latitude: 29.69, longitude: -95.47 },
+        'lat is an alias of latitude',
+      ],
+      [
+        'fema_get_flood_zone lon + lng',
+        femaGetFloodZone,
+        { latitude: 29.68, lon: -95.47, lng: -95.48 },
+        'lon and lng are aliases of longitude',
+      ],
     ] as const)(
       'rejects conflict on %s with recovery hint on both surfaces',
       async (_, def, args, hint) => {
@@ -359,21 +421,47 @@ describe('declared inputAliases across tools (#82)', () => {
         'fema_query_dataset TOP (case variant)',
         femaQueryDataset,
         { dataset: 'FemaWebDeclarationAreas', TOP: 1 },
+        { dataset: 'FemaWebDeclarationAreas', limit: 1 },
       ],
       [
         'fema_search_disasters startDate (camelCase of alias)',
         femaSearchDisasters,
-        { state: 'TX', startDate: '2024-01-01' },
+        { state: 'TX', startDate: '2017-08-01', limit: 1 },
+        { state: 'TX', date_from: '2017-08-01', limit: 1 },
       ],
-      ['fema_search_nfip Zip (case variant)', femaSearchNfip, { state: 'TX', Zip: '77002' }],
+      [
+        'fema_search_nfip Zip (case variant)',
+        femaSearchNfip,
+        { state: 'TX', Zip: '77002', limit: 1 },
+        { state: 'TX', zip_code: '77002', limit: 1 },
+      ],
       [
         'fema_get_housing_assistance Zip (case variant)',
         femaGetHousingAssistance,
-        { disaster_number: 4332, Zip: '77084' },
+        { disaster_number: 4332, Zip: '77084', limit: 1 },
+        { disaster_number: 4332, zip_code: '77084', limit: 1 },
       ],
+      [
+        'fema_get_flood_zone Lat + LNG (case variants)',
+        femaGetFloodZone,
+        { Lat: 29.68, LNG: -95.47 },
+        { latitude: 29.68, longitude: -95.47 },
+      ],
+    ] as const)(
+      'repairs case/separator variant of declared alias identically: %s',
+      async (_, def, aliasedArgs, canonicalArgs) => {
+        const canonical = await runToolContract<AnyToolDefinition>(def, canonicalArgs);
+        const aliased = await runToolContract<AnyToolDefinition>(def, aliasedArgs);
+        expect(aliased.isError).toBeUndefined();
+        expect(aliased.structuredContent).toEqual(canonical.structuredContent);
+        expect(aliased.content).toEqual(canonical.content);
+      },
+    );
+
+    it.each([
       ['fema_search_nfip unknown key', femaSearchNfip, { state: 'TX', bogus_key: '1' }],
       ['fema_search_disasters top (non-OData tool)', femaSearchDisasters, { state: 'TX', top: 1 }],
-    ] as const)('rejects non-exact alias or unrelated key: %s', async (_, def, args) => {
+    ] as const)('rejects unrelated key: %s', async (_, def, args) => {
       const result = await runToolContract<AnyToolDefinition>(def, args);
       expect(result.isError).toBe(true);
       expect(result.structuredContent).toMatchObject({

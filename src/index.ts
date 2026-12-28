@@ -12,12 +12,15 @@ import { femaDataframeDescribe } from './mcp-server/tools/definitions/fema-dataf
 import { femaDataframeDrop } from './mcp-server/tools/definitions/fema-dataframe-drop.tool.js';
 import { femaDataframeQuery } from './mcp-server/tools/definitions/fema-dataframe-query.tool.js';
 import { femaGetDisaster } from './mcp-server/tools/definitions/fema-get-disaster.tool.js';
+import { femaGetFloodZone } from './mcp-server/tools/definitions/fema-get-flood-zone.tool.js';
 import { femaGetHousingAssistance } from './mcp-server/tools/definitions/fema-get-housing-assistance.tool.js';
 import { femaGetPublicAssistance } from './mcp-server/tools/definitions/fema-get-public-assistance.tool.js';
 import { femaQueryDataset } from './mcp-server/tools/definitions/fema-query-dataset.tool.js';
 import { femaSearchDisasters } from './mcp-server/tools/definitions/fema-search-disasters.tool.js';
 import { femaSearchNfip } from './mcp-server/tools/definitions/fema-search-nfip.tool.js';
 import { setCanvas } from './services/canvas/canvas-accessor.js';
+import { initDrcService } from './services/drc/drc-service.js';
+import { initNfhlService } from './services/nfhl/nfhl-service.js';
 import { initOpenFemaService } from './services/openfema/openfema-service.js';
 
 /**
@@ -41,6 +44,7 @@ await createApp({
     femaGetPublicAssistance,
     femaGetHousingAssistance,
     femaSearchNfip,
+    femaGetFloodZone,
     femaDataframeQuery,
     femaDataframeDescribe,
     femaDataframeDrop,
@@ -52,8 +56,10 @@ await createApp({
   setup(core) {
     getServerConfig();
     initOpenFemaService(core.config, core.storage);
+    initDrcService(core.config);
+    initNfhlService(core.config);
     setCanvas(core.canvas);
   },
   instructions:
-    'Use fema_search_disasters to find a disaster number, fema_get_disaster for funding totals, and the assistance tools for project or housing records. Scope NFIP claims by state and add the stored flood_event spelling to select a named event. When a tool returns canvas_id, inspect the tables with fema_dataframe_describe before querying them. Use fema_query_dataset for other OpenFEMA datasets. The fema-guide skill covers county naming, identifiers, dollar totals, and OData filters.',
+    'Use fema_search_disasters to find a disaster number, fema_get_disaster for funding totals, IA deadlines, and open Disaster Recovery Centers, and the assistance tools for project or housing records. Use fema_get_flood_zone to look up the mapped NFHL flood zone for a US street address or coordinate pair. Scope NFIP claims by state and add the stored flood_event spelling to select a named event. When a tool returns canvas_id, inspect the tables with fema_dataframe_describe before querying them. Use fema_query_dataset for other OpenFEMA datasets. The fema-guide skill covers county naming, identifiers, dollar totals, flood zones, and OData filters.',
 });
