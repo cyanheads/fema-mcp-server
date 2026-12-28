@@ -1,6 +1,6 @@
 # fema-mcp-server - Directory Structure
 
-Generated on: 2026-12-26 23:26:07
+Generated on: 2026-12-28 19:50:30
 
 ```text
 fema-mcp-server/
@@ -141,7 +141,6 @@ fema-mcp-server/
 │   ├── lint-mcp.ts
 │   ├── lint-packaging.ts
 │   ├── list-skills.ts
-│   ├── prune-musl-packages.ts
 │   ├── release-github.ts
 │   └── tree.ts
 ├── skills/
@@ -162,6 +161,7 @@ fema-mcp-server/
 │   │       │   ├── fema-dataframe-drop.tool.ts
 │   │       │   ├── fema-dataframe-query.tool.ts
 │   │       │   ├── fema-get-disaster.tool.ts
+│   │       │   ├── fema-get-flood-zone.tool.ts
 │   │       │   ├── fema-get-housing-assistance.tool.ts
 │   │       │   ├── fema-get-public-assistance.tool.ts
 │   │       │   ├── fema-query-dataset.tool.ts
@@ -176,6 +176,10 @@ fema-mcp-server/
 │   │   │   ├── canvas-recovery.ts
 │   │   │   ├── stage-assistance.ts
 │   │   │   └── stage-dataset.ts
+│   │   ├── drc/
+│   │   │   └── drc-service.ts
+│   │   ├── nfhl/
+│   │   │   └── nfhl-service.ts
 │   │   └── openfema/
 │   │       ├── county-resolver.ts
 │   │       ├── name-matcher.ts
@@ -201,8 +205,10 @@ fema-mcp-server/
 │   │   ├── canvas/
 │   │   │   └── stage-assistance.test.ts
 │   │   ├── county-resolver.test.ts
+│   │   ├── drc-service.test.ts
 │   │   ├── name-matcher.test.ts
 │   │   ├── name-vocabulary-build.test.ts
+│   │   ├── nfhl-service.test.ts
 │   │   └── openfema-service.test.ts
 │   └── tools/
 │       ├── canvas-engine-contract.test.ts
@@ -212,6 +218,7 @@ fema-mcp-server/
 │       ├── fema-dataframe-drop.tool.test.ts
 │       ├── fema-dataframe-query.tool.test.ts
 │       ├── fema-get-disaster.tool.test.ts
+│       ├── fema-get-flood-zone.tool.test.ts
 │       ├── fema-get-housing-assistance.tool.test.ts
 │       ├── fema-get-public-assistance.tool.test.ts
 │       ├── fema-query-dataset.tool.test.ts

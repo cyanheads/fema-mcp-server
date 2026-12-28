@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it as below."
 title: fema-mcp-server
-abstract: "Query FEMA disaster declarations, public assistance grants, housing aid, and NFIP flood insurance claims via MCP. STDIO or Streamable HTTP."
+abstract: "Query FEMA disaster declarations, recovery centers, public assistance, housing aid, NFIP claims, and mapped flood zones via MCP. STDIO or Streamable HTTP."
 type: software
 authors:
   - family-names: Hand
@@ -17,3 +17,5 @@ keywords:
   - disaster
   - emergency-management
   - flood-insurance
+  - flood-zone
+  - nfhl

@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "fema-mcp-server",
   "version": "0.8.1",
-  "description": "Query FEMA disaster declarations, public assistance grants, housing aid, and NFIP flood insurance claims via MCP. STDIO or Streamable HTTP.",
+  "description": "Query FEMA disaster declarations, recovery centers, public assistance, housing aid, NFIP claims, and mapped flood zones via MCP. STDIO or Streamable HTTP.",
   "author": {
     "name": "Casey Hand",
     "email": "casey@caseyjhand.com",
@@ -20,6 +20,8 @@
     "emergency-management",
     "nfip",
     "flood-insurance",
+    "flood-zone",
+    "nfhl",
     "public-assistance",
     "housing-assistance",
     "openfema",

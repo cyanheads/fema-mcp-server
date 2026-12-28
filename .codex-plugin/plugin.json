@@ -1,7 +1,7 @@
 {
   "name": "fema-mcp-server",
   "version": "0.8.1",
-  "description": "Query FEMA disaster declarations, public assistance grants, housing aid, and NFIP flood insurance claims via MCP. STDIO or Streamable HTTP.",
+  "description": "Query FEMA disaster declarations, recovery centers, public assistance, housing aid, NFIP claims, and mapped flood zones via MCP. STDIO or Streamable HTTP.",
   "author": {
     "name": "cyanheads",
     "email": "casey@caseyjhand.com",
@@ -18,13 +18,15 @@
     "disaster",
     "emergency-management",
     "nfip",
-    "flood-insurance"
+    "flood-insurance",
+    "flood-zone",
+    "nfhl"
   ],
   "mcpServers": "./.codex-plugin/mcp.json",
   "interface": {
     "displayName": "fema-mcp-server",
-    "shortDescription": "Query FEMA disaster declarations, public assistance grants, housing aid, and NFIP flood insurance claims.",
-    "longDescription": "Query FEMA disaster declarations, public assistance grants, housing aid, and NFIP flood insurance claims via MCP. STDIO or Streamable HTTP.",
+    "shortDescription": "Query FEMA disasters, recovery centers, PA/housing aid, NFIP claims, and mapped flood zones.",
+    "longDescription": "Query FEMA disaster declarations, recovery centers, public assistance, housing aid, NFIP claims, and mapped flood zones via MCP. STDIO or Streamable HTTP.",
     "developerName": "cyanheads",
     "category": "data",
     "capabilities": ["Read"],
