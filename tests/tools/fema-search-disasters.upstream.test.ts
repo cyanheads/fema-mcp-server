@@ -23,6 +23,7 @@ import {
   jsonResponse,
   routeFetch,
 } from '../helpers/openfema-fixtures.js';
+import { renderedText } from '../helpers/rendered-markdown.js';
 
 const DDS = 'DisasterDeclarationsSummaries';
 
@@ -33,9 +34,11 @@ type AreaRow = {
   incidentType: string;
   declarationType: string;
   declarationDate: string;
+  iaProgramDeclared?: boolean;
   ihProgramDeclared: boolean;
   paProgramDeclared: boolean;
   hmProgramDeclared: boolean;
+  lastIAFilingDate?: string | null;
 };
 
 type Declaration = {
@@ -43,6 +46,7 @@ type Declaration = {
   designated_area_count: number;
   declaration_date: string;
   ia_declared: boolean;
+  ia_application_deadline?: string | null;
 };
 
 type SearchOutput = {
@@ -542,7 +546,7 @@ describe('fema_search_disasters — county keeps declaration-level totals (#42)'
     const followUp = new URL(urls[1] ?? '');
     expect(followUp.searchParams.get('$filter')).toBe('disasterNumber in (4332,4331)');
     expect(followUp.searchParams.get('$select')).toBe(
-      'disasterNumber,iaProgramDeclared,ihProgramDeclared,paProgramDeclared,hmProgramDeclared',
+      'disasterNumber,iaProgramDeclared,ihProgramDeclared,paProgramDeclared,hmProgramDeclared,lastIAFilingDate',
     );
     expect(followUp.searchParams.get('$orderby')).toBe('id');
     expect(followUp.searchParams.get('$top')).toBe('10000');
@@ -808,7 +812,9 @@ describe('fema_search_disasters — county keeps declaration-level totals (#42)'
     expect(out.area_totals_unavailable).toBe(true);
     expect(out.declarations[0]).toMatchObject({ designated_area_count: 1, ia_declared: false });
     expect(out.declarations[0]?.matched_areas).toHaveLength(1);
-    expect(out.notice).toMatch(/count only the areas county matched/);
+    expect(out.notice).toMatch(
+      /designated_area_count, ia_declared, pa_declared, hm_declared, and ia_application_deadline reflect only the areas county matched/,
+    );
     expect(out.notice).toContain('fema_get_disaster');
     expect(contentText(result)).toContain(out.notice ?? '');
   });
@@ -836,5 +842,349 @@ describe('fema_search_disasters — county keeps declaration-level totals (#42)'
     expect((result.structuredContent as { error: { code: number } }).error.code).toBe(
       JsonRpcErrorCode.RequestCancelled,
     );
+  });
+});
+
+describe('fema_search_disasters — ia_application_deadline upstream (#87)', () => {
+  const UNPUBLISHED = 'Not published (does not mean applications are closed)';
+
+  type CapturedRow = AreaRow & {
+    designatedArea: string;
+    fipsStateCode: string;
+    fipsCountyCode: string;
+  };
+
+  /** Live-captured DR-4966 (CO, 2026-12-01): 4 IA counties + 2 non-IA counties (Mineral, Montezuma). */
+  const dr4966: CapturedRow[] = [
+    ['Archuleta County', '007', true],
+    ['Conejos County', '021', true],
+    ['La Plata County', '067', true],
+    ['Mineral County', '079', false],
+    ['Montezuma County', '083', false],
+    ['Rio Grande County', '105', true],
+  ].map(([area, fipsCountyCode, ih]) => ({
+    disasterNumber: 4966,
+    declarationTitle: 'SEVERE STORMS, FLOODING, LANDSLIDES, AND MUDSLIDES',
+    state: 'CO',
+    incidentType: 'Flood',
+    declarationType: 'DR',
+    declarationDate: '2026-12-01T00:00:00.000Z',
+    iaProgramDeclared: false,
+    ihProgramDeclared: ih as boolean,
+    paProgramDeclared: true,
+    hmProgramDeclared: false,
+    designatedArea: area as string,
+    fipsStateCode: '08',
+    fipsCountyCode: fipsCountyCode as string,
+    lastIAFilingDate: '2027-01-30T00:00:00.000Z',
+  }));
+
+  it('returns verbatim deadlines, explicit null, and omits non-IA in one upstream request', async () => {
+    const rows: AreaRow[] = [
+      {
+        disasterNumber: 4960,
+        declarationTitle: 'SEVERE STORM AND STRAIGHT-LINE WINDS',
+        state: 'SD',
+        incidentType: 'Severe Storm',
+        declarationType: 'DR',
+        declarationDate: '2026-12-01T00:00:00.000Z',
+        iaProgramDeclared: false,
+        ihProgramDeclared: true,
+        paProgramDeclared: true,
+        hmProgramDeclared: false,
+        lastIAFilingDate: null,
+      },
+      {
+        disasterNumber: 4935,
+        declarationTitle: 'SEVERE STORMS, STRAIGHT-LINE WINDS, TORNADOES, AND FLOODING',
+        state: 'TX',
+        incidentType: 'Flood',
+        declarationType: 'DR',
+        declarationDate: '2026-09-01T00:00:00.000Z',
+        iaProgramDeclared: false,
+        ihProgramDeclared: true,
+        paProgramDeclared: true,
+        hmProgramDeclared: false,
+        lastIAFilingDate: '2027-01-28T00:00:00.000Z',
+      },
+      {
+        disasterNumber: 4910,
+        declarationTitle: 'PA ONLY STORM',
+        state: 'TX',
+        incidentType: 'Flood',
+        declarationType: 'DR',
+        declarationDate: '2026-08-01T00:00:00.000Z',
+        iaProgramDeclared: false,
+        ihProgramDeclared: false,
+        paProgramDeclared: true,
+        hmProgramDeclared: false,
+        lastIAFilingDate: '2026-10-01T00:00:00.000Z',
+      },
+      {
+        disasterNumber: 3140,
+        declarationTitle: 'CALIFORNIA FIRES',
+        state: 'CA',
+        incidentType: 'Fire',
+        declarationType: 'EM',
+        declarationDate: '1999-09-01T00:00:00.000Z',
+        iaProgramDeclared: true,
+        ihProgramDeclared: false,
+        paProgramDeclared: false,
+        hmProgramDeclared: false,
+        lastIAFilingDate: '2000-01-10T00:00:00.000Z',
+      },
+    ];
+    fetchMock.mockImplementation(
+      routeFetch([[endpoint(DDS, 2), () => envelopeResponse(DDS, rows, rows.length)]]),
+    );
+
+    const { out, text } = await search({});
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const url = new URL(calledUrls(fetchMock)[0] ?? '');
+    expect(url.searchParams.get('$select')?.split(',')).toContain('lastIAFilingDate');
+
+    const byNum = new Map(out.declarations.map((d) => [d.disaster_number, d]));
+    expect(byNum.get(4960)).toMatchObject({ ia_declared: true, ia_application_deadline: null });
+    expect(byNum.get(4935)).toMatchObject({
+      ia_declared: true,
+      ia_application_deadline: '2027-01-28T00:00:00.000Z',
+    });
+    expect(byNum.get(4910)).toMatchObject({ ia_declared: false });
+    expect(byNum.get(4910)).not.toHaveProperty('ia_application_deadline');
+    expect(byNum.get(3140)).toMatchObject({
+      ia_declared: true,
+      ia_application_deadline: '2000-01-10T00:00:00.000Z',
+    });
+
+    const parsed = renderedText(text).join('\n');
+    expect(parsed).toContain(`IA Application Deadline: ${UNPUBLISHED}`);
+    expect(parsed).toContain('IA Application Deadline: 2027-01-28T00:00:00.000Z');
+    expect(parsed).toContain('IA Application Deadline: 2000-01-10T00:00:00.000Z');
+  });
+
+  it('resolves DR-4966 Montezuma deadline via full-area totals with zero extra requests, and omits on area_totals_unavailable', async () => {
+    const montezuma = dr4966.filter((r) => r.designatedArea === 'Montezuma County');
+    const isInList = (url: string) =>
+      (new URL(url).searchParams.get('$filter') ?? '').startsWith('disasterNumber in (');
+
+    // Success path: 2 requests total (main county search + AREA_TOTALS_SELECT).
+    fetchMock.mockImplementation(
+      routeFetch([
+        [
+          endpoint(DDS, 2),
+          (url) =>
+            isInList(url)
+              ? envelopeResponse(DDS, dr4966, dr4966.length)
+              : envelopeResponse(DDS, montezuma, montezuma.length),
+        ],
+      ]),
+    );
+    const ok = await search({ state: 'CO', county: 'Montezuma' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    for (const url of calledUrls(fetchMock)) {
+      expect(new URL(url).searchParams.get('$select')?.split(',')).toContain('lastIAFilingDate');
+    }
+    expect(ok.out.declarations[0]).toMatchObject({
+      disaster_number: 4966,
+      designated_area_count: 6,
+      ia_declared: true,
+      ia_application_deadline: '2027-01-30T00:00:00.000Z',
+    });
+    expect(renderedText(ok.text).join('\n')).toContain(
+      'IA Application Deadline: 2027-01-30T00:00:00.000Z',
+    );
+
+    // Degraded path: area totals fail -> ia_declared stays false -> deadline omitted despite raw row date.
+    fetchMock.mockClear();
+    fetchMock.mockImplementation(
+      routeFetch([
+        [
+          endpoint(DDS, 2),
+          (url) =>
+            isInList(url)
+              ? jsonResponse(400, ERROR_BODIES.filterUnknownField)
+              : envelopeResponse(DDS, montezuma, montezuma.length),
+        ],
+      ]),
+    );
+    const degraded = await search({ state: 'CO', county: 'Montezuma' });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(degraded.out).toMatchObject({
+      area_totals_unavailable: true,
+      notice: expect.stringContaining(
+        'designated_area_count, ia_declared, pa_declared, hm_declared, and ia_application_deadline reflect only the areas county matched',
+      ),
+    });
+    expect(degraded.out.declarations[0]).toMatchObject({
+      disaster_number: 4966,
+      designated_area_count: 1,
+      ia_declared: false,
+    });
+    expect(degraded.out.declarations[0]).not.toHaveProperty('ia_application_deadline');
+    expect(renderedText(degraded.text).join('\n')).not.toContain('IA Application Deadline');
+  });
+
+  it('reads lastIAFilingDate across paged full-area totals past 10,000 rows', async () => {
+    const all: CapturedRow[] = Array.from({ length: 12_500 }, (_, i) => ({
+      disasterNumber: 4966,
+      declarationTitle: 'LARGE IA DECLARATION',
+      state: 'CO',
+      incidentType: 'Flood',
+      declarationType: 'DR',
+      declarationDate: '2026-12-01T00:00:00.000Z',
+      iaProgramDeclared: false,
+      ihProgramDeclared: i === 12_499,
+      paProgramDeclared: true,
+      hmProgramDeclared: false,
+      designatedArea: i === 0 ? 'Montezuma County' : `Area ${i}`,
+      fipsStateCode: '08',
+      fipsCountyCode: '083',
+      lastIAFilingDate: i === 12_499 ? '2027-01-30T00:00:00.000Z' : null,
+    }));
+    fetchMock.mockImplementation(
+      routeFetch([
+        [
+          endpoint(DDS, 2),
+          (url) => {
+            const parsed = new URL(url);
+            const filter = parsed.searchParams.get('$filter') ?? '';
+            const top = Number(parsed.searchParams.get('$top'));
+            const skip = Number(parsed.searchParams.get('$skip') ?? 0);
+            if (filter.startsWith('disasterNumber in (')) {
+              return envelopeResponse(DDS, all.slice(skip, skip + top), all.length);
+            }
+            const matched = all.filter((r) => r.designatedArea === 'Montezuma County');
+            return envelopeResponse(DDS, matched, matched.length);
+          },
+        ],
+      ]),
+    );
+
+    const { out, text } = await search({ county: 'Montezuma' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(out.declarations[0]).toMatchObject({
+      disaster_number: 4966,
+      designated_area_count: 12_500,
+      ia_declared: true,
+      ia_application_deadline: '2027-01-30T00:00:00.000Z',
+    });
+    expect(renderedText(text).join('\n')).toContain(
+      'IA Application Deadline: 2027-01-30T00:00:00.000Z',
+    );
+  });
+
+  it('charges ia_application_deadline populated by area totals in the 100,000-character response budget', async () => {
+    const build = (titleLength: number, deadline: string | null) =>
+      Array.from({ length: 250 }, (_, i) => [
+        {
+          disasterNumber: 4500 + i,
+          declarationTitle: 'T'.padEnd(titleLength, 'x'),
+          state: 'CO',
+          incidentType: 'Flood',
+          declarationType: 'DR',
+          declarationDate: '2026-12-01T00:00:00.000Z',
+          iaProgramDeclared: false,
+          ihProgramDeclared: false,
+          paProgramDeclared: true,
+          hmProgramDeclared: false,
+          designatedArea: 'Montezuma County',
+          fipsStateCode: '08',
+          fipsCountyCode: '083',
+          lastIAFilingDate: null,
+        },
+        {
+          disasterNumber: 4500 + i,
+          declarationTitle: 'T'.padEnd(titleLength, 'x'),
+          state: 'CO',
+          incidentType: 'Flood',
+          declarationType: 'DR',
+          declarationDate: '2026-12-01T00:00:00.000Z',
+          iaProgramDeclared: false,
+          ihProgramDeclared: true,
+          paProgramDeclared: true,
+          hmProgramDeclared: false,
+          designatedArea: 'Archuleta County',
+          fipsStateCode: '08',
+          fipsCountyCode: '007',
+          lastIAFilingDate: deadline,
+        },
+      ]).flat();
+
+    const serve = (all: CapturedRow[]) =>
+      routeFetch([
+        [
+          endpoint(DDS, 2),
+          (url) => {
+            const parsed = new URL(url);
+            const filter = parsed.searchParams.get('$filter') ?? '';
+            const top = Number(parsed.searchParams.get('$top'));
+            const skip = Number(parsed.searchParams.get('$skip') ?? 0);
+            if (filter.startsWith('disasterNumber in (')) {
+              const numbers = new Set(
+                (/\(([^)]*)\)/.exec(filter)?.[1] ?? '').split(',').map(Number),
+              );
+              const match = all.filter((r) => numbers.has(r.disasterNumber));
+              return envelopeResponse(DDS, match.slice(skip, skip + top), match.length);
+            }
+            const matched = all.filter((r) => r.designatedArea === 'Montezuma County');
+            return envelopeResponse(DDS, matched.slice(0, top), matched.length);
+          },
+        ],
+      ]);
+
+    const deadline = '2027-01-30T00:00:00.000Z';
+    fetchMock.mockImplementation(serve(build(10, deadline).slice(0, 2)));
+    const probe = await search({ county: 'Montezuma' });
+    const probeJsonLen = JSON.stringify(probe.out.declarations[0]).length;
+    // Target JSON length 499 (charge 501 => 199 fit, 200th crosses 100,000); without the 53-char
+    // `"ia_application_deadline":"2027-01-30T00:00:00.000Z"` field each row would cost 448 and 223 would fit.
+    const targetTitleLen = 10 + 499 - probeJsonLen;
+    fetchMock.mockImplementation(serve(build(targetTitleLen, deadline)));
+    const paged = await search({ county: 'Montezuma', limit: 1000 });
+    expect(JSON.stringify(paged.out.declarations[0]).length).toBe(499);
+    expect(paged.out.returned_count).toBe(199);
+    expect(paged.out.next_offset).toBe(199);
+    expect(paged.out.declarations.every((d) => d.ia_application_deadline === deadline)).toBe(true);
+  });
+
+  it('propagates caller AbortError reason to the in-flight area-totals fetch signal and returned error', async () => {
+    const montezuma = dr4966.filter((r) => r.designatedArea === 'Montezuma County');
+    const controller = new AbortController();
+    const cancelReason = new DOMException('Caller cancelled', 'AbortError');
+    let observedReason: unknown;
+
+    fetchMock.mockImplementation(
+      routeFetch([
+        [
+          endpoint(DDS, 2),
+          (url, options) => {
+            if (
+              (new URL(url).searchParams.get('$filter') ?? '').startsWith('disasterNumber in (')
+            ) {
+              controller.abort(cancelReason);
+              observedReason = options?.signal?.reason;
+              return Promise.reject(options?.signal?.reason ?? cancelReason);
+            }
+            return envelopeResponse(DDS, montezuma, montezuma.length);
+          },
+        ],
+      ]),
+    );
+
+    const result = await runToolContract(
+      femaSearchDisasters,
+      { county: 'Montezuma' },
+      { context: { signal: controller.signal } },
+    );
+    expect(result.isError).toBe(true);
+    expect(observedReason).toBe(cancelReason);
+    expect(result.structuredContent).toMatchObject({
+      error: {
+        code: JsonRpcErrorCode.RequestCancelled,
+        message: expect.stringContaining('was aborted'),
+      },
+    });
+    expect(result.structuredContent).not.toHaveProperty('area_totals_unavailable');
+    expect(contentText(result)).toContain('was aborted');
   });
 });

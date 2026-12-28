@@ -7,12 +7,108 @@ import { tool, z } from '@cyanheads/mcp-ts-core';
 import { JsonRpcErrorCode, McpError } from '@cyanheads/mcp-ts-core/errors';
 import { escapeMarkdownInline as literal } from '@cyanheads/mcp-ts-core/utils';
 import { renderJson, renderNotice, requiresJson } from '@/mcp-server/tools/literal-markdown.js';
+import { type DrcService, getDrcService, type RecoveryCenter } from '@/services/drc/drc-service.js';
 import { getOpenFemaService } from '@/services/openfema/openfema-service.js';
+
+const UNPUBLISHED_IA_DEADLINE = 'Not published (does not mean applications are closed)';
+
+const RecoveryCenterHoursSchema = z
+  .object({
+    day: z
+      .enum(['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'])
+      .describe('Day of the week (lowercase English name).'),
+    open: z
+      .string()
+      .nullable()
+      .describe('Opening time in 24-hour local HH:MM format, or null when unrecorded.'),
+    close: z
+      .string()
+      .nullable()
+      .describe('Closing time in 24-hour local HH:MM format, or null when unrecorded.'),
+  })
+  .describe('Operating hours for a single day of the week.');
+
+const RecoveryCenterSchema = z
+  .object({
+    drc_id: z.number().optional().describe('FEMA Disaster Recovery Center numeric identifier.'),
+    name: z.string().describe('Name of the Disaster Recovery Center.'),
+    drc_type: z
+      .string()
+      .optional()
+      .describe(
+        'Center type description or code (e.g., Disaster Recovery Center, Mobile Disaster Recovery Center).',
+      ),
+    primary_disaster: z
+      .number()
+      .optional()
+      .describe('Primary FEMA disaster number assigned to this center.'),
+    secondary_disaster: z
+      .number()
+      .optional()
+      .describe('Secondary FEMA disaster number also served by this center, when shared.'),
+    street_1: z.string().optional().describe('Primary street address line.'),
+    street_2: z.string().optional().describe('Secondary address line (suite, building, or room).'),
+    city: z.string().optional().describe('City where the center is located.'),
+    county: z.string().optional().describe('County or parish where the center is located.'),
+    state: z.string().optional().describe('Two-letter state or territory code.'),
+    zip: z.string().optional().describe('Postal ZIP code.'),
+    latitude: z.number().optional().describe('WGS84 latitude in decimal degrees.'),
+    longitude: z.number().optional().describe('WGS84 longitude in decimal degrees.'),
+    status: z.string().optional().describe('Reported operational status (e.g., Open).'),
+    hours: z
+      .array(RecoveryCenterHoursSchema)
+      .describe('Days with at least one recorded open or close time (closed days omitted).'),
+    actual_open_date: z
+      .string()
+      .optional()
+      .describe('ISO 8601 UTC timestamp when the center opened.'),
+    planned_close_date: z
+      .string()
+      .optional()
+      .describe('ISO 8601 UTC timestamp for planned closure, when scheduled.'),
+    temp_close_start_date: z
+      .string()
+      .optional()
+      .describe('ISO 8601 UTC timestamp when a temporary closure begins, when scheduled.'),
+    temp_close_end_date: z
+      .string()
+      .optional()
+      .describe('ISO 8601 UTC timestamp when a temporary closure ends, when scheduled.'),
+    notes: z
+      .string()
+      .optional()
+      .describe('Verbatim center notes, holiday schedules, and closure updates from FEMA.'),
+    last_report_date: z
+      .string()
+      .optional()
+      .describe('ISO 8601 UTC timestamp of the latest FEMA status report for this center.'),
+  })
+  .describe('An open FEMA Disaster Recovery Center.');
+
+/** True when an auxiliary enrichment failure must propagate rather than degrade into a notice. */
+function isFatalAuxiliaryError(error: unknown): boolean {
+  return (
+    !(error instanceof McpError) ||
+    error.code === JsonRpcErrorCode.InternalError ||
+    error.code === JsonRpcErrorCode.RequestCancelled
+  );
+}
+
+/** Return the latest non-blank trimmed ISO filing deadline seen across a declaration's rows. */
+function latestDeadline(
+  current: string | null,
+  candidate: string | null | undefined,
+): string | null {
+  if (typeof candidate !== 'string') return current;
+  const trimmed = candidate.trim();
+  if (!trimmed) return current;
+  return current === null || trimmed > current ? trimmed : current;
+}
 
 export const femaGetDisaster = tool('fema_get_disaster', {
   title: 'Get FEMA Disaster Details',
   description:
-    'Fetch up to 1,000 designated-area rows for a specific FEMA disaster by disaster number (e.g., 4781). Discloses partial area and program coverage when more rows exist. Returns counties and municipalities, programs observed, incident period, and disaster-wide funding totals when available. Use fema_search_disasters to find disaster numbers. The returned disaster_number chains to fema_get_public_assistance and fema_get_housing_assistance.',
+    'Fetch up to 1,000 designated-area rows for a specific FEMA disaster by disaster number (e.g., 4781). Discloses partial area and program coverage when more rows exist. Returns counties and municipalities, programs observed, the Individual Assistance application deadline (ia_application_deadline) and open Disaster Recovery Centers (recovery_centers) when IA is declared, incident period, and disaster-wide funding totals when available. Use fema_search_disasters to find disaster numbers. The returned disaster_number chains to fema_get_public_assistance and fema_get_housing_assistance.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   input: z.object({
     disaster_number: z
@@ -54,6 +150,13 @@ export const femaGetDisaster = tool('fema_get_disaster', {
       .boolean()
       .describe(
         'True when HM was declared in a fetched row. When areas_truncated is true, false does not exclude HM in unfetched rows.',
+      ),
+    ia_application_deadline: z
+      .string()
+      .nullable()
+      .optional()
+      .describe(
+        'Last date to apply for Individual Assistance (ISO 8601), as published by FEMA. Applies only to areas with ia_declared true. Null when IA is declared with no published deadline (does not mean applications are closed; pre-1999 records also omit it). Absent when IA is not declared in fetched rows.',
       ),
     designated_areas: z
       .array(
@@ -133,12 +236,20 @@ export const femaGetDisaster = tool('fema_get_disaster', {
       .describe(
         'Disaster-wide FEMA funding summary. Null fields are unreported. Omitted when the summary is unavailable.',
       ),
+    recovery_centers: z
+      .array(RecoveryCenterSchema)
+      .optional()
+      .describe(
+        'Open FEMA Disaster Recovery Centers serving this disaster (primary or secondary). Present as an array (possibly empty) when ia_declared is true and FEMA DRC data is available; omitted for non-IA declarations or when the DRC layer cannot be read.',
+      ),
   }),
   enrichment: {
     notice: z
       .string()
       .optional()
-      .describe('Partial designated-area coverage and funding summary availability.'),
+      .describe(
+        'Partial designated-area coverage, funding summary availability, and Disaster Recovery Center notices.',
+      ),
   },
   enrichmentTrailer: {
     notice: { render: renderNotice },
@@ -180,10 +291,7 @@ export const femaGetDisaster = tool('fema_get_disaster', {
       {
         filter: `disasterNumber eq ${input.disaster_number}`,
         select:
-          'disasterNumber,declarationTitle,state,incidentType,declarationType,' +
-          'declarationDate,incidentBeginDate,incidentEndDate,' +
-          'iaProgramDeclared,ihProgramDeclared,paProgramDeclared,hmProgramDeclared,' +
-          'designatedArea,fipsStateCode,fipsCountyCode',
+          'disasterNumber,declarationTitle,state,incidentType,declarationType,declarationDate,incidentBeginDate,incidentEndDate,iaProgramDeclared,ihProgramDeclared,paProgramDeclared,hmProgramDeclared,designatedArea,fipsStateCode,fipsCountyCode,lastIAFilingDate',
         top: 1000,
       },
       ctx,
@@ -207,15 +315,31 @@ export const femaGetDisaster = tool('fema_get_disaster', {
         { disasterNumber: input.disaster_number, ...ctx.recoveryFor('not_found') },
       );
     }
-    const summary = await fundingRead;
+    // Either IA program in any fetched area establishes IA; unfetched rows remain unknown.
+    const ia_declared = rows.some(
+      (r) => r.iaProgramDeclared === true || r.ihProgramDeclared === true,
+    );
+    let drcRead:
+      | Promise<{ ok: true; centers: RecoveryCenter[] } | { ok: false; error: unknown }>
+      | undefined;
+    if (ia_declared) {
+      let drcSvc: DrcService;
+      try {
+        drcSvc = getDrcService();
+      } catch (error) {
+        fundingAbort.abort();
+        throw error;
+      }
+      drcRead = drcSvc.getOpenCentersForDisaster(input.disaster_number, ctx).then(
+        (centers) => ({ ok: true as const, centers }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
+    }
+
+    const [summary, drc] = await Promise.all([fundingRead, drcRead]);
     ctx.signal.throwIfAborted();
-    if (
-      !summary.ok &&
-      (!(summary.error instanceof McpError) ||
-        summary.error.code === JsonRpcErrorCode.InternalError ||
-        summary.error.code === JsonRpcErrorCode.RequestCancelled)
-    )
-      throw summary.error;
+    if (!summary.ok && isFatalAuxiliaryError(summary.error)) throw summary.error;
+    if (drc && !drc.ok && isFatalAuxiliaryError(drc.error)) throw drc.error;
     const rawFunding = summary.ok ? summary.row : undefined;
     const funding = rawFunding && {
       ia_approved_registrations: rawFunding.totalNumberIaApproved ?? null,
@@ -241,12 +365,12 @@ export const femaGetDisaster = tool('fema_get_disaster', {
       ...(r.fipsCountyCode ? { fips_county_code: r.fipsCountyCode } : {}),
     }));
 
-    // Either IA program in any fetched area establishes IA; unfetched rows remain unknown.
-    const ia_declared = rows.some(
-      (r) => r.iaProgramDeclared === true || r.ihProgramDeclared === true,
-    );
     const pa_declared = rows.some((r) => r.paProgramDeclared === true);
     const hm_declared = rows.some((r) => r.hmProgramDeclared === true);
+    const ia_application_deadline = ia_declared
+      ? rows.reduce<string | null>((latest, r) => latestDeadline(latest, r.lastIAFilingDate), null)
+      : undefined;
+    const recovery_centers = drc?.ok ? drc.centers : undefined;
     const partial = count > rows.length;
     const notices: string[] = [];
     if (partial) {
@@ -260,6 +384,14 @@ export const femaGetDisaster = tool('fema_get_disaster', {
       );
     else if (!funding)
       notices.push('OpenFEMA has no disaster funding summary row for this declaration.');
+    if (drc && !drc.ok)
+      notices.push(
+        "Open Disaster Recovery Centers could not be read from FEMA's DRC service. Retry to check in-person center locations.",
+      );
+    else if (recovery_centers && recovery_centers.length > 0)
+      notices.push(
+        "Disaster Recovery Center status can lag closures or holiday schedules; confirm hours and status using each center's notes and last_report_date before traveling.",
+      );
     if (notices.length) ctx.enrich.notice(notices.join(' '));
 
     ctx.log.info('Disaster fetch complete', {
@@ -279,9 +411,11 @@ export const femaGetDisaster = tool('fema_get_disaster', {
       ia_declared,
       pa_declared,
       hm_declared,
+      ...(ia_application_deadline !== undefined ? { ia_application_deadline } : {}),
       designated_areas: designatedAreas,
       designated_area_count: designatedAreas.length,
       ...(funding ? { funding } : {}),
+      ...(recovery_centers !== undefined ? { recovery_centers } : {}),
       ...(partial ? { areas_truncated: true, total_designated_area_count: count } : {}),
     };
   },
@@ -327,6 +461,11 @@ export const femaGetDisaster = tool('fema_get_disaster', {
     lines.push(
       `**Programs ${result.areas_truncated ? 'Observed in Fetched Rows' : 'Declared'}:** ${programs.length > 0 ? programs.join(', ') : result.areas_truncated ? 'None observed; unfetched rows may declare programs' : 'None'}`,
     );
+    if (result.ia_application_deadline !== undefined) {
+      lines.push(
+        `**IA Application Deadline:** ${result.ia_application_deadline === null ? UNPUBLISHED_IA_DEADLINE : literal(result.ia_application_deadline)}`,
+      );
+    }
     lines.push('');
     lines.push(
       `## Designated Areas (${result.designated_area_count}${result.areas_truncated ? ` of ${result.total_designated_area_count}; partial coverage` : ''})`,
@@ -343,6 +482,56 @@ export const femaGetDisaster = tool('fema_get_disaster', {
       lines.push(
         `- ${literal(area.area)}${fips} — ${areaPrograms.length ? areaPrograms.join(', ') : 'None'}`,
       );
+    }
+    if (result.recovery_centers !== undefined) {
+      lines.push('', `## Open Disaster Recovery Centers (${result.recovery_centers.length})`);
+      if (result.recovery_centers.length === 0) {
+        lines.push('None currently listed as open.');
+      }
+      for (const center of result.recovery_centers) {
+        lines.push('', `### ${literal(center.name)}`);
+        const meta: string[] = [];
+        if (center.drc_id !== undefined) meta.push(`**DRC ID:** ${center.drc_id}`);
+        if (center.drc_type !== undefined) meta.push(`**Type:** ${literal(center.drc_type)}`);
+        if (center.status !== undefined) meta.push(`**Status:** ${literal(center.status)}`);
+        if (center.primary_disaster !== undefined)
+          meta.push(`**Primary Disaster:** ${center.primary_disaster}`);
+        if (center.secondary_disaster !== undefined)
+          meta.push(`**Secondary Disaster:** ${center.secondary_disaster}`);
+        if (meta.length > 0) lines.push(meta.join(' | '));
+        const addressParts: string[] = [];
+        if (center.street_1 !== undefined) addressParts.push(literal(center.street_1));
+        if (center.street_2 !== undefined) addressParts.push(literal(center.street_2));
+        if (center.city !== undefined) addressParts.push(literal(center.city));
+        if (center.state !== undefined) addressParts.push(literal(center.state));
+        if (center.zip !== undefined) addressParts.push(literal(center.zip));
+        if (addressParts.length > 0) lines.push(`- **Address:** ${addressParts.join(', ')}`);
+        if (center.county !== undefined) lines.push(`- **County:** ${literal(center.county)}`);
+        if (center.latitude !== undefined || center.longitude !== undefined) {
+          const coords: string[] = [];
+          if (center.latitude !== undefined) coords.push(`lat ${center.latitude}`);
+          if (center.longitude !== undefined) coords.push(`lon ${center.longitude}`);
+          lines.push(`- **Coordinates:** ${coords.join(', ')}`);
+        }
+        if (center.hours.length > 0) {
+          const formattedHours = center.hours.map(
+            (h) =>
+              `${h.day}: ${h.open === null ? 'null' : literal(h.open)}–${h.close === null ? 'null' : literal(h.close)}`,
+          );
+          lines.push(`- **Hours:** ${formattedHours.join('; ')}`);
+        }
+        if (center.actual_open_date !== undefined)
+          lines.push(`- **Opened:** ${literal(center.actual_open_date)}`);
+        if (center.planned_close_date !== undefined)
+          lines.push(`- **Planned Close:** ${literal(center.planned_close_date)}`);
+        if (center.temp_close_start_date !== undefined)
+          lines.push(`- **Temporary Close Start:** ${literal(center.temp_close_start_date)}`);
+        if (center.temp_close_end_date !== undefined)
+          lines.push(`- **Temporary Close End:** ${literal(center.temp_close_end_date)}`);
+        if (center.last_report_date !== undefined)
+          lines.push(`- **Last Reported:** ${literal(center.last_report_date)}`);
+        if (center.notes !== undefined) lines.push(`- **Notes:** ${literal(center.notes)}`);
+      }
     }
     return [{ type: 'text', text: lines.join('\n') }];
   },

@@ -48,7 +48,20 @@ const SEARCH_BUDGET_MS = 50_000;
 const IN_LIST_CHARS = 7_500;
 
 const AREA_TOTALS_SELECT =
-  'disasterNumber,iaProgramDeclared,ihProgramDeclared,paProgramDeclared,hmProgramDeclared';
+  'disasterNumber,iaProgramDeclared,ihProgramDeclared,paProgramDeclared,hmProgramDeclared,lastIAFilingDate';
+
+const UNPUBLISHED_IA_DEADLINE = 'Not published (does not mean applications are closed)';
+
+/** Return the latest non-blank trimmed ISO filing deadline seen across a declaration's rows. */
+function latestDeadline(
+  current: string | null,
+  candidate: string | null | undefined,
+): string | null {
+  if (typeof candidate !== 'string') return current;
+  const trimmed = candidate.trim();
+  if (!trimmed) return current;
+  return current === null || trimmed > current ? trimmed : current;
+}
 
 /** `disasterNumber in (…)` filters covering `numbers` in order, each within IN_LIST_CHARS once URL-encoded. */
 function inListFilters(numbers: readonly number[]): string[] {
@@ -73,6 +86,7 @@ function inListFilters(numbers: readonly number[]): string[] {
 
 interface AreaTotals {
   count: number;
+  deadline: string | null;
   hm: boolean;
   ia: boolean;
   pa: boolean;
@@ -116,8 +130,9 @@ async function readAreaTotals(
       });
     for (const row of page.rows) {
       const num = row.disasterNumber ?? 0;
-      const t = totals.get(num) ?? { count: 0, ia: false, pa: false, hm: false };
+      const t = totals.get(num) ?? { count: 0, deadline: null, ia: false, pa: false, hm: false };
       t.count += 1;
+      t.deadline = latestDeadline(t.deadline, row.lastIAFilingDate);
       t.ia ||= row.iaProgramDeclared === true || row.ihProgramDeclared === true;
       t.pa ||= row.paProgramDeclared === true;
       t.hm ||= row.hmProgramDeclared === true;
@@ -195,6 +210,7 @@ interface Declaration {
   designated_area_count: number;
   disaster_number: number;
   hm_declared: boolean;
+  ia_application_deadline?: string | null | undefined;
   ia_declared: boolean;
   incident_begin_date?: string | undefined;
   incident_end_date?: string | undefined;
@@ -221,6 +237,11 @@ function renderDeclaration(d: Declaration): string {
     );
   }
   lines.push(`**Programs:** ${programList(d)}`);
+  if (d.ia_application_deadline !== undefined) {
+    lines.push(
+      `**IA Application Deadline:** ${d.ia_application_deadline === null ? UNPUBLISHED_IA_DEADLINE : literal(d.ia_application_deadline)}`,
+    );
+  }
   lines.push(`**Designated Areas:** ${d.designated_area_count}`);
   if (d.matched_areas) {
     const areas = d.matched_areas.map((a) => {
@@ -243,15 +264,7 @@ function renderDeclaration(d: Declaration): string {
 export const femaSearchDisasters = tool('fema_search_disasters', {
   title: 'Search FEMA Disaster Declarations',
   description:
-    'Search federal disaster declarations by title, state, incident type, declaration type, date range, and county. ' +
-    'Returns deduplicated declaration-level summaries — each disaster number appears once with a ' +
-    'designated_area_count showing how many counties/municipalities were designated. ' +
-    'The disaster number is the chain key for fema_get_disaster, fema_get_public_assistance, and fema_get_housing_assistance. ' +
-    'Use declaration_type to filter: DR (major disaster, most common), EM (emergency), FM (fire management). ' +
-    'Date filters apply to the declaration date. Use fema_get_disaster to retrieve all designated-area rows for a specific declaration. ' +
-    'county selects the declarations that designated a matching area; their area counts and program flags still describe the whole declaration, and matched_areas lists the matching areas with their own program flags. ' +
-    'A search reads the most recent 10,000 designated-area rows; when more match, it returns the declarations dated after the day that window ends, sets truncated, and its notice names the date_to that continues with older declarations. ' +
-    'A page holds at most 100,000 characters of declarations; when declarations remain past it, next_offset is the offset to continue from.',
+    'Search federal disaster declarations by title, state, incident type, declaration type, date range, and county. Returns deduplicated declaration-level summaries — each disaster number appears once with a designated_area_count showing how many counties/municipalities were designated, program flags, and ia_application_deadline when Individual Assistance is declared. The disaster number is the chain key for fema_get_disaster, fema_get_public_assistance, and fema_get_housing_assistance. Use declaration_type to filter: DR (major disaster, most common), EM (emergency), FM (fire management). Date filters apply to the declaration date. Use fema_get_disaster to retrieve all designated-area rows for a specific declaration. county selects the declarations that designated a matching area; their area counts, program flags, and ia_application_deadline still describe the whole declaration, and matched_areas lists the matching areas with their own program flags. A search reads the most recent 10,000 designated-area rows; when more match, it returns the declarations dated after the day that window ends, sets truncated, and its notice names the date_to that continues with older declarations. A page holds at most 100,000 characters of declarations; when declarations remain past it, next_offset is the offset to continue from.',
   annotations: { readOnlyHint: true, openWorldHint: true },
   inputAliases: {
     declaration_date_from: 'date_from',
@@ -306,7 +319,7 @@ export const femaSearchDisasters = tool('fema_search_disasters', {
       .string()
       .optional()
       .describe(
-        'Filter by designated area / county name (e.g., Harris, Harris County, Harris (County), Mayagüez). Case-insensitive substring match that ignores accents and dash style or spacing (hyphens and en/em dashes): bare harris also matches Harrison. Recognized terminal County, Parish, Borough, Census Area, and Municipio forms match with or without parentheses. Selects declarations by matching areas; declaration counts and flags still describe the whole declaration, and matched_areas lists the matching areas.',
+        "Filter by designated area / county name (e.g., Harris, Harris County, Harris (County), Mayagüez, St. Tammany Parish). Case-insensitive substring match that ignores accents, periods, straight or curly apostrophes (' and ’), dash style or spacing (hyphens and en/em dashes), and word-initial Saint/St. (Sainte/Ste.) forms: bare harris also matches Harrison. Recognized terminal County, Parish, Borough, Census Area, and Municipio forms match with or without parentheses. Selects declarations by matching areas; declaration counts, flags, and ia_application_deadline still describe the whole declaration, and matched_areas lists the matching areas.",
       ),
     limit: z
       .number()
@@ -371,6 +384,13 @@ export const femaSearchDisasters = tool('fema_search_disasters', {
               .boolean()
               .describe(
                 'True when Hazard Mitigation grants were declared for any area of the declaration, also when county is set.',
+              ),
+            ia_application_deadline: z
+              .string()
+              .nullable()
+              .optional()
+              .describe(
+                'Last date to apply for Individual Assistance (ISO 8601), as published by FEMA. Applies only to areas with ia_declared true. Null when IA is declared with no published deadline (does not mean applications are closed; pre-1999 records also omit it). Absent when IA is not declared in fetched/matched rows.',
               ),
             designated_area_count: z
               .number()
@@ -462,7 +482,7 @@ export const femaSearchDisasters = tool('fema_search_disasters', {
       .boolean()
       .optional()
       .describe(
-        'True when county is set and reading the returned declarations’ full designated-area rows failed: designated_area_count and the ia/pa/hm flags then count only the areas county matched, and the notice names the cause. Absent otherwise.',
+        'True when county is set and reading the returned declarations’ full designated-area rows failed: designated_area_count, the ia/pa/hm flags, and ia_application_deadline then reflect only the areas county matched, and the notice names the cause. Absent otherwise.',
       ),
   },
   enrichmentTrailer: {
@@ -543,11 +563,7 @@ export const femaSearchDisasters = tool('fema_search_disasters', {
     const { rows, count } = await svc.fetchDisasters(
       {
         ...(filterParts.length > 0 ? { filter: filterParts.join(' and ') } : {}),
-        select:
-          'disasterNumber,declarationTitle,state,incidentType,declarationType,' +
-          'declarationDate,incidentBeginDate,incidentEndDate,' +
-          'iaProgramDeclared,ihProgramDeclared,paProgramDeclared,hmProgramDeclared' +
-          (byCounty ? ',designatedArea,fipsStateCode,fipsCountyCode' : ''),
+        select: `disasterNumber,declarationTitle,state,incidentType,declarationType,declarationDate,incidentBeginDate,incidentEndDate,iaProgramDeclared,ihProgramDeclared,paProgramDeclared,hmProgramDeclared,lastIAFilingDate${byCounty ? ',designatedArea,fipsStateCode,fipsCountyCode' : ''}`,
         orderby: 'declarationDate desc',
         top: OVERFETCH_CAP,
       },
@@ -574,9 +590,14 @@ export const femaSearchDisasters = tool('fema_search_disasters', {
 
     // Deduplicate: group area-rows by disasterNumber, accumulating designated_area_count.
     const disasterMap = new Map<number, Declaration>();
+    const observedDeadlines = new Map<number, string | null>();
 
     for (const row of windowRows) {
       const num = row.disasterNumber ?? 0;
+      observedDeadlines.set(
+        num,
+        latestDeadline(observedDeadlines.get(num) ?? null, row.lastIAFilingDate),
+      );
       const matchedArea: MatchedArea | undefined = byCounty
         ? {
             area: row.designatedArea ?? 'Unknown',
@@ -617,7 +638,7 @@ export const femaSearchDisasters = tool('fema_search_disasters', {
     // offset/limit apply to declarations, not area rows.
     const page = Array.from(disasterMap.values()).slice(input.offset, input.offset + input.limit);
 
-    // The area totals change what each declaration renders, so they are read before the budget cut.
+    // The area totals and deadline change what each declaration renders, so they resolve before the budget cut.
     const totals =
       byCounty && page.length > 0
         ? await tryReadAreaTotals(
@@ -626,14 +647,19 @@ export const femaSearchDisasters = tool('fema_search_disasters', {
             deadlineAt,
           )
         : undefined;
-    if (totals && !(totals instanceof McpError)) {
-      for (const d of page) {
-        const t = totals.get(d.disaster_number);
-        if (!t) continue;
+    const resolvedTotals = totals && !(totals instanceof McpError) ? totals : undefined;
+    for (const d of page) {
+      const t = resolvedTotals?.get(d.disaster_number);
+      if (t) {
         d.designated_area_count = t.count;
         d.ia_declared = t.ia;
         d.pa_declared = t.pa;
         d.hm_declared = t.hm;
+      }
+      if (d.ia_declared) {
+        d.ia_application_deadline = t
+          ? t.deadline
+          : (observedDeadlines.get(d.disaster_number) ?? null);
       }
     }
 
@@ -653,8 +679,7 @@ export const femaSearchDisasters = tool('fema_search_disasters', {
     if (totals instanceof McpError) {
       ctx.enrich({ area_totals_unavailable: true });
       notice.push(
-        `Reading the full designated-area rows of the ${returned} returned declaration(s) failed because ${areaTotalsCause(totals)}, so their designated_area_count, ia_declared, pa_declared, and hm_declared count only the areas county matched. ` +
-          'Retry the search, or read a declaration whole with fema_get_disaster.',
+        `Reading the full designated-area rows of the ${returned} returned declaration(s) failed because ${areaTotalsCause(totals)}, so their designated_area_count, ia_declared, pa_declared, hm_declared, and ia_application_deadline reflect only the areas county matched. Retry the search, or read a declaration whole with fema_get_disaster.`,
       );
       ctx.log.warning('Declaration area totals unavailable for a county search', {
         declarations: page.length,
